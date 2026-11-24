@@ -1,0 +1,259 @@
+package pq
+
+// Public C & WebAssembly ABI for clever-pq: NIST FIPS 203 (ML-KEM-768, ML-KEM-1024)
+// and NIST FIPS 204 (ML-DSA-44, ML-DSA-65, ML-DSA-87).
+//
+// Every export is `@noabort(strict)`: zero traps, zero heap allocation, zero `unsafe`,
+// caller-owned buffers, and compiler-enforced `Secret<..>` constant-time types.
+
+// ---- ML-KEM-768 (FIPS 203) ----
+
+@noabort(strict)
+export fun pq_mlkem768_keygen_internal(
+  ek: &mut Array<U8, 1184>,
+  dk: &mut Array<Secret<U8>, 2400>,
+  d: &Array<Secret<U8>, 32>,
+  z: &Array<Secret<U8>, 32>
+) {
+  mlkem768Keygen(ek, dk, d, z)
+}
+
+@noabort(strict)
+export fun pq_mlkem768_encaps_internal(
+  ct: &mut Array<U8, 1088>,
+  ss: &mut Array<Secret<U8>, 32>,
+  ek: &Array<U8, 1184>,
+  m: &Array<Secret<U8>, 32>
+) {
+  mlkem768Encaps(ct, ss, ek, m)
+}
+
+@noabort(strict)
+export fun pq_mlkem768_decaps(
+  ss: &mut Array<Secret<U8>, 32>,
+  dk: &Array<Secret<U8>, 2400>,
+  ct: &Array<U8, 1088>
+) {
+  mlkem768Decaps(ss, dk, ct)
+}
+
+@noabort(strict)
+export fun pq_mlkem768_check_ek(ek: &Array<U8, 1184>): Bool =
+  mlkem768CheckEk(ek)
+
+@noabort(strict)
+export fun pq_mlkem768_check_dk(dk: &Array<Secret<U8>, 2400>): Bool =
+  mlkem768CheckDk(dk)
+
+// ---- ML-KEM-1024 (FIPS 203) ----
+
+@noabort(strict)
+export fun pq_mlkem1024_keygen_internal(
+  ek: &mut Array<U8, 1568>,
+  dk: &mut Array<Secret<U8>, 3168>,
+  d: &Array<Secret<U8>, 32>,
+  z: &Array<Secret<U8>, 32>
+) {
+  mlkem1024Keygen(ek, dk, d, z)
+}
+
+@noabort(strict)
+export fun pq_mlkem1024_encaps_internal(
+  ct: &mut Array<U8, 1568>,
+  ss: &mut Array<Secret<U8>, 32>,
+  ek: &Array<U8, 1568>,
+  m: &Array<Secret<U8>, 32>
+) {
+  mlkem1024Encaps(ct, ss, ek, m)
+}
+
+@noabort(strict)
+export fun pq_mlkem1024_decaps(
+  ss: &mut Array<Secret<U8>, 32>,
+  dk: &Array<Secret<U8>, 3168>,
+  ct: &Array<U8, 1568>
+) {
+  mlkem1024Decaps(ss, dk, ct)
+}
+
+@noabort(strict)
+export fun pq_mlkem1024_check_ek(ek: &Array<U8, 1568>): Bool =
+  mlkem1024CheckEk(ek)
+
+@noabort(strict)
+export fun pq_mlkem1024_check_dk(dk: &Array<Secret<U8>, 3168>): Bool =
+  mlkem1024CheckDk(dk)
+
+// ---- ML-DSA-44 (FIPS 204) ----
+
+@noabort(strict)
+export fun pq_mldsa44_keygen_internal(
+  pk: &mut Array<U8, 1312>,
+  sk: &mut Array<Secret<U8>, 2560>,
+  xi: &Array<Secret<U8>, 32>
+) {
+  mldsa44Keygen(pk, sk, xi)
+}
+
+@noabort(strict)
+export fun pq_mldsa44_sign_internal(
+  sig: &mut Array<U8, 2420>,
+  sk: &Array<Secret<U8>, 2560>,
+  msg: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa44SignInternal(sig, sk, msg, rnd)
+
+@noabort(strict)
+export fun pq_mldsa44_sign(
+  sig: &mut Array<U8, 2420>,
+  sk: &Array<Secret<U8>, 2560>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa44SignPure(sig, sk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa44_sign_mu(
+  sig: &mut Array<U8, 2420>,
+  sk: &Array<Secret<U8>, 2560>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa44SignMu(sig, sk, mu, rnd)
+
+@noabort(strict)
+export fun pq_mldsa44_verify_internal(
+  pk: &Array<U8, 1312>,
+  msg: &Bytes,
+  sig: &Array<U8, 2420>
+): Bool = mldsa44VerifyInternal(pk, msg, sig)
+
+@noabort(strict)
+export fun pq_mldsa44_verify(
+  pk: &Array<U8, 1312>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 2420>
+): Bool = mldsa44VerifyPure(pk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mldsa44_verify_mu(
+  pk: &Array<U8, 1312>,
+  mu: &Array<U8, 64>,
+  sig: &Array<U8, 2420>
+): Bool = mldsa44VerifyMu(pk, mu, sig)
+
+// ---- ML-DSA-65 (FIPS 204) ----
+
+@noabort(strict)
+export fun pq_mldsa65_keygen_internal(
+  pk: &mut Array<U8, 1952>,
+  sk: &mut Array<Secret<U8>, 4032>,
+  xi: &Array<Secret<U8>, 32>
+) {
+  mldsa65Keygen(pk, sk, xi)
+}
+
+@noabort(strict)
+export fun pq_mldsa65_sign_internal(
+  sig: &mut Array<U8, 3309>,
+  sk: &Array<Secret<U8>, 4032>,
+  msg: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa65SignInternal(sig, sk, msg, rnd)
+
+@noabort(strict)
+export fun pq_mldsa65_sign(
+  sig: &mut Array<U8, 3309>,
+  sk: &Array<Secret<U8>, 4032>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa65SignPure(sig, sk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa65_sign_mu(
+  sig: &mut Array<U8, 3309>,
+  sk: &Array<Secret<U8>, 4032>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa65SignMu(sig, sk, mu, rnd)
+
+@noabort(strict)
+export fun pq_mldsa65_verify_internal(
+  pk: &Array<U8, 1952>,
+  msg: &Bytes,
+  sig: &Array<U8, 3309>
+): Bool = mldsa65VerifyInternal(pk, msg, sig)
+
+@noabort(strict)
+export fun pq_mldsa65_verify(
+  pk: &Array<U8, 1952>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 3309>
+): Bool = mldsa65VerifyPure(pk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mldsa65_verify_mu(
+  pk: &Array<U8, 1952>,
+  mu: &Array<U8, 64>,
+  sig: &Array<U8, 3309>
+): Bool = mldsa65VerifyMu(pk, mu, sig)
+
+// ---- ML-DSA-87 (FIPS 204) ----
+
+@noabort(strict)
+export fun pq_mldsa87_keygen_internal(
+  pk: &mut Array<U8, 2592>,
+  sk: &mut Array<Secret<U8>, 4896>,
+  xi: &Array<Secret<U8>, 32>
+) {
+  mldsa87Keygen(pk, sk, xi)
+}
+
+@noabort(strict)
+export fun pq_mldsa87_sign_internal(
+  sig: &mut Array<U8, 4627>,
+  sk: &Array<Secret<U8>, 4896>,
+  msg: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa87SignInternal(sig, sk, msg, rnd)
+
+@noabort(strict)
+export fun pq_mldsa87_sign(
+  sig: &mut Array<U8, 4627>,
+  sk: &Array<Secret<U8>, 4896>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa87SignPure(sig, sk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa87_sign_mu(
+  sig: &mut Array<U8, 4627>,
+  sk: &Array<Secret<U8>, 4896>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa87SignMu(sig, sk, mu, rnd)
+
+@noabort(strict)
+export fun pq_mldsa87_verify_internal(
+  pk: &Array<U8, 2592>,
+  msg: &Bytes,
+  sig: &Array<U8, 4627>
+): Bool = mldsa87VerifyInternal(pk, msg, sig)
+
+@noabort(strict)
+export fun pq_mldsa87_verify(
+  pk: &Array<U8, 2592>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 4627>
+): Bool = mldsa87VerifyPure(pk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mldsa87_verify_mu(
+  pk: &Array<U8, 2592>,
+  mu: &Array<U8, 64>,
+  sig: &Array<U8, 4627>
+): Bool = mldsa87VerifyMu(pk, mu, sig)
