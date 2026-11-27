@@ -56,10 +56,10 @@ bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
 
 | Path | Description |
 |---|---|
-| `src/keccak.clv` | FIPS 202 Keccak-f[1600] 1x/2x/4x (public & `Secret<Vec<U64, 2>>`), SHA3-256/512, SHAKE128/256 |
-| `src/mlkem_arith.clv`, `src/mlkem.clv` | FIPS 203 ML-KEM-768 & ML-KEM-1024 + NEON `SQRDMULH` NTT/INTT/BaseMul |
-| `src/mldsa_arith.clv`, `src/mldsa.clv` | FIPS 204 ML-DSA-44, ML-DSA-65 & ML-DSA-87 + NEON `SQRDMULH` NTT/INTT + vectorized Decompose/MakeHint/Norm |
-| `src/api.clv` | 31 `@noabort(strict)` C & Wasm ABI exports |
+| `src/keccak.clvr` | FIPS 202 Keccak-f[1600] 1x/2x/4x (public & `Secret<Vec<U64, 2>>`), SHA3-256/512, SHAKE128/256 |
+| `src/mlkem_arith.clvr`, `src/mlkem.clvr` | FIPS 203 ML-KEM-768 & ML-KEM-1024 + NEON `SQRDMULH` NTT/INTT/BaseMul |
+| `src/mldsa_arith.clvr`, `src/mldsa.clvr` | FIPS 204 ML-DSA-44, ML-DSA-65 & ML-DSA-87 + NEON `SQRDMULH` NTT/INTT + vectorized Decompose/MakeHint/Norm |
+| `src/api.clvr` | 31 `@noabort(strict)` C & Wasm ABI exports |
 | `proofs/` | Standalone Lean 4 (`v4.34.0`) verification suite (199 audited theorems + `PqProofs/Audit.lean`) |
 | `dist/` | Drop-in `clever_pq.c`, `clever_pq.h`, `clever_pq.wasm`, `clever_pq.llvm.wasm` (`tools/dist.sh`) |
 | `tests/` | Verification gate (`tests/run.sh`), 640 official NIST ACVP vectors (`tests/vectors/`), ASan/UBSan fuzzer (`tests/c/fuzz_diff.c`), Wasm tests |

@@ -26,26 +26,26 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo "== $*"; }
 
 step "1. obligations, proofs, safety & zero traps"
-$C check src/api.clv > /dev/null
-unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/\bunsafe\b/) print FILENAME ":" NR ":" $0 }' src/*.clv || true)
+$C check src/api.clvr > /dev/null
+unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/\bunsafe\b/) print FILENAME ":" NR ":" $0 }' src/*.clvr || true)
 [[ -z $unsafe_hits ]] || fail "unsafe found in src/: $unsafe_hits"
 
-for f in src/keccak.clv src/mlkem_arith.clv src/mldsa_arith.clv; do
-  tools/heavy.sh tools/prove.sh "$f" "$OUT/$(basename "$f" .clv).proofs.json" > "$OUT/prove.log" 2>&1 \
+for f in src/keccak.clvr src/mlkem_arith.clvr src/mldsa_arith.clvr; do
+  tools/heavy.sh tools/prove.sh "$f" "$OUT/$(basename "$f" .clvr).proofs.json" > "$OUT/prove.log" 2>&1 \
     || { cat "$OUT/prove.log"; fail "clever prove $f"; }
   if grep -Eq '^(FAILED|failed|unproven)' "$OUT/prove.log"; then cat "$OUT/prove.log"; fail "unproven law in $f"; fi
   echo "   $f: $(grep -c '^proven' "$OUT/prove.log") Clever kernel laws proven"
 done
 
-tools/heavy.sh tools/prove.sh src/api.clv "$OUT/api.proofs.json" > "$OUT/api_prove.log" 2>&1 \
-  || { cat "$OUT/api_prove.log"; fail "clever prove src/api.clv"; }
+tools/heavy.sh tools/prove.sh src/api.clvr "$OUT/api.proofs.json" > "$OUT/api_prove.log" 2>&1 \
+  || { cat "$OUT/api_prove.log"; fail "clever prove src/api.clvr"; }
 grep '^noabort' "$OUT/api_prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
   || fail "@noabort obligations differ from tests/noabort.expect"
 echo "   $(wc -l < tests/noabort.expect | tr -d ' ')/31 exports @noabort(strict)"
 
 for target in c wasm; do
-  sites=$(python3 -I tools/sites.py src/api.clv --target "$target" 2>&1 | grep -c '^src/' || true)
-  [[ $sites == 0 ]] || { python3 -I tools/sites.py src/api.clv --target "$target"; fail "trap sites on $target"; }
+  sites=$(python3 -I tools/sites.py src/api.clvr --target "$target" 2>&1 | grep -c '^src/' || true)
+  [[ $sites == 0 ]] || { python3 -I tools/sites.py src/api.clvr --target "$target"; fail "trap sites on $target"; }
 done
 echo "   tools/sites.py: 0 trap sites on both C and Wasm"
 
@@ -59,7 +59,7 @@ echo "   proofs/: Lean 4 kernel build + Axiom Audit clean (0 sorry/axiom/admit/n
 step "2. secrets & declassify audit"
 python3 -I tools/declassify.py src | diff -u tests/declassify.expect - \
   || fail "declassify list differs from tests/declassify.expect"
-$C secrets src/api.clv > "$OUT/secrets.log" 2>&1 || { cat "$OUT/secrets.log"; fail "clever secrets"; }
+$C secrets src/api.clvr > "$OUT/secrets.log" 2>&1 || { cat "$OUT/secrets.log"; fail "clever secrets"; }
 echo "   clever secrets clean; $(wc -l < tests/declassify.expect | tr -d ' ') reviewed functions in tests/declassify.expect"
 
 step "3. dist/ reproducibility & trap audit"
