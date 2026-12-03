@@ -71,3 +71,7 @@ bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
 ./tests/run.sh      # Full gate: proofs, @noabort(strict), 0 traps, 640 ACVP KATs, ASan/UBSan fuzzing, both Wasms
 ./bench/run.sh 11   # 11-round paired native & Wasm benchmarks
 ```
+
+## License
+
+clever-pq is licensed under the [Apache License 2.0 with LLVM Exceptions](LICENSE) (`Apache-2.0 WITH LLVM-exception`), like the rest of CleverLang. It covers every version of this repository, including commits made before the license file was added. See [NOTICE](NOTICE).
