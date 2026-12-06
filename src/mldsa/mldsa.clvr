@@ -1,5 +1,7 @@
 package pq
 
+import self.keccak.*
+
 // NIST FIPS 204: ML-DSA-44, ML-DSA-65, and ML-DSA-87 (Dilithium).
 //
 // Implements KeyGen_internal, Sign_internal, Sign (pure ML-DSA with context), Sign_mu

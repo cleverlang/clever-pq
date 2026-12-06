@@ -27,10 +27,10 @@ step() { echo "== $*"; }
 
 step "1. obligations, proofs, safety & zero traps"
 $C check src/api.clvr > /dev/null
-unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/\bunsafe\b/) print FILENAME ":" NR ":" $0 }' src/*.clvr || true)
+unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/\bunsafe\b/) print FILENAME ":" NR ":" $0 }' $(find src -name '*.clvr' | sort) || true)
 [[ -z $unsafe_hits ]] || fail "unsafe found in src/: $unsafe_hits"
 
-for f in src/keccak.clvr src/mlkem_arith.clvr src/mldsa_arith.clvr; do
+for f in src/keccak/keccak.clvr src/mlkem/mlkem_arith.clvr src/mldsa/mldsa_arith.clvr; do
   tools/heavy.sh tools/prove.sh "$f" "$OUT/$(basename "$f" .clvr).proofs.json" > "$OUT/prove.log" 2>&1 \
     || { cat "$OUT/prove.log"; fail "clever prove $f"; }
   if grep -Eq '^(FAILED|failed|unproven)' "$OUT/prove.log"; then cat "$OUT/prove.log"; fail "unproven law in $f"; fi

@@ -1,5 +1,7 @@
 package pq
 
+import self.keccak.*
+
 // FIPS 204 (ML-DSA / Dilithium) arithmetic over Z_8380417[X]/(X^256 + 1) with NEON SIMD
 // NTT, INTT, and 64-bit Montgomery PointwiseMul-Accumulate.
 //
