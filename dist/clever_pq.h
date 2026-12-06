@@ -6,6 +6,10 @@
 #include <stdint.h>
 
 /* a heap block (SPEC-v3 §2.4); hosts only hold handles */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct clv_block clv_block;
 
 /* export pq_mlkem768_keygen_internal
@@ -225,3 +229,6 @@ bool pq_mldsa87_verify(const uint8_t *pk, const uint8_t *msg, uint64_t msg_len, 
  */
 bool pq_mldsa87_verify_mu(const uint8_t *pk, const uint8_t *mu, const uint8_t *sig);
 
+#ifdef __cplusplus
+}
+#endif

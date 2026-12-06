@@ -1,5 +1,7 @@
 package pq
 
+import self.keccak.*
+
 // NIST FIPS 203: ML-KEM-768 and ML-KEM-1024 (KeyGen_internal, Encaps_internal, Decaps_internal,
 // plus §7.2 encapsulation key modulus check and §7.3 decapsulation key hash check).
 //

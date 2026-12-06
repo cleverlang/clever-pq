@@ -1,5 +1,7 @@
 package pq
 
+import self.keccak.*
+
 // FIPS 203 (ML-KEM) arithmetic over Z_3329[X]/(X^256 + 1) with NEON SIMD NTT/INTT/BaseMul.
 //
 // All secret polynomials use `Secret<U16>` and `Secret<Vec<U16, 8>>`.

@@ -1,5 +1,9 @@
 package pq
 
+public import self.keccak.*
+public import self.mlkem.*
+public import self.mldsa.*
+
 // Public C & WebAssembly ABI for clever-pq: NIST FIPS 203 (ML-KEM-768, ML-KEM-1024)
 // and NIST FIPS 204 (ML-DSA-44, ML-DSA-65, ML-DSA-87).
 //
