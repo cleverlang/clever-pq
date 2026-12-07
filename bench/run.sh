@@ -8,7 +8,7 @@ OSSL_PREFIX=${OSSL_PREFIX:-/opt/homebrew/opt/openssl@4}
 OQS_PREFIX=${OQS_PREFIX:-/opt/homebrew/opt/liboqs}
 mkdir -p out/bench bench/results
 
-tools/heavy.sh bash -c "
+tools/heavy.sh bash -euo pipefail -c "
   clang -O3 -mcpu=native -w \
     -I dist -I bench/rust -I $OSSL_PREFIX/include -I $OQS_PREFIX/include \
     bench/c/bench_pq.c dist/clever_pq.c bench/rust/target/release/librust_pq.a \

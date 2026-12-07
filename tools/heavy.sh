@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
-# Delegates to /Users/betterclever/projects/cleverlang/tools/heavy.sh for host-wide heavy command locking.
+# Acquire the same lock as the CleverLang worktrees, then run in the caller's directory.
 set -euo pipefail
-exec /Users/betterclever/projects/cleverlang/tools/heavy.sh "$@"
+if [[ ${CLEVER_PQ_HEAVY_LOCKED:-} == 1 ]]; then
+  exec "$@"
+fi
+heavy=${CLEVER_HEAVY:-"$HOME/projects/clever/cleverlang/tools/heavy.sh"}
+caller=$PWD
+cd "$(dirname "$heavy")/.."
+exec "$heavy" bash -c 'cd "$1"; shift; export CLEVER_PQ_HEAVY_LOCKED=1; exec "$@"' _ "$caller" "$@"
