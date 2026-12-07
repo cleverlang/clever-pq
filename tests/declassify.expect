@@ -13,8 +13,8 @@ mldsa.clvr mldsa87SignMu 7
 mldsa.clvr mldsa87SignInternal 1
 mldsa.clvr mldsa87SignPure 1
 mldsa.clvr mldsa87VerifyMu 2
-mldsa_arith.clvr dsaRejEta2Block 2
-mldsa_arith.clvr dsaRejEta4Block 2
+mldsa_arith.clvr dsaRejEtaTail 1
+mldsa_arith.clvr dsaRejEtaBatch 1
 mlkem.clvr mlkem768Keygen 2
 mlkem.clvr mlkem768Encaps 1
 mlkem.clvr mlkem768Decaps 1

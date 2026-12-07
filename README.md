@@ -4,7 +4,7 @@ Formally verified, compiler-enforced constant-time **NIST Post-Quantum Cryptogra
 
 - **NIST FIPS 203 (ML-KEM)**: `ML-KEM-768` & `ML-KEM-1024` (`KeyGen_internal`, `Encaps_internal`, `Decaps` with constant-time implicit rejection, §7.2 `check_ek`, §7.3 `check_dk`).
 - **NIST FIPS 204 (ML-DSA / Dilithium)**: `ML-DSA-44`, `ML-DSA-65`, & `ML-DSA-87` (`KeyGen_internal`, `Sign_internal`, pure `Sign` with context, `Sign_mu`, `Verify_internal`, pure `Verify` with context, `Verify_mu`).
-- **NIST FIPS 202 (SHA-3 / SHAKE)**: 1x/2x/4x `Keccak-f[1600]` over both public and `Secret<Vec<U64, 2>>` states using `eor3`, `rax1`, `xar`, and `bcax` (ARMv8.2 SHA-3 vector instructions on Apple Silicon, zero `declassify`).
+- **NIST FIPS 202 (SHA-3 / SHAKE)** uses single-state and batched Keccak-f[1600], with AVX-512 on Zen 5 and Arm SHA-3 instructions on Apple Silicon. Public and secret state labels are preserved throughout each permutation.
 
 ## Guarantees
 
@@ -16,14 +16,14 @@ Formally verified, compiler-enforced constant-time **NIST Post-Quantum Cryptogra
     - `q = 8380417` Montgomery (`qinv=58728449`), `reduce32` sharp bound (`[-6283009, 6283008]`) and centered Barrett (`<= 2^22`), `caddq`, full 8-layer 256-coeff `INTT(NTT(f)) = f mod q`, and `RejNTTPoly`/`RejBoundedPoly`/`SampleInBall` bounds.
     - FIPS 204 `Power2Round`, `Decompose` (`gamma2 = 95232` & `gamma2 = 261888`), `HighBits`/`LowBits`, and `UseHint(MakeHint(z, r), r) = HighBits((r + z) mod q)` for `|z| <= gamma2`.
     - Exact bit-packing/unpacking bijections for ML-KEM (`d=1,4,5,10,11,12`) and ML-DSA (`t1`, `t0`, `eta=2/4`, `gamma1=2^17/2^19`, `w1=4/6`).
-  - **12 Clever kernel `proof by bv` laws** in `src/` covering `keccak_bcax_chi`, `keccak_pad_domain_sep`, `mlkem_csub_spec`, `mlkem_barrett_spec`, `mlkem_compress{1,4,5,10,11}_spec`, `dsa_csub_spec`, `dsa_power2round_recompose`, and `dsa_eta2_mod5`.
+  - **13 Clever kernel `proof by bv` laws** in `src/` cover Keccak padding and Chi, ML-KEM reduction and compression, and ML-DSA reduction, rounding and eta-2 sampling.
 - **Byte-for-byte NIST ACVP compliance + ASan/UBSan differential fuzzing.**
   - **640/640 official NIST ACVP FIPS 203 & FIPS 204 vectors** (**1,085/1,085 assertions**) pass byte-for-byte under `-O3 -mcpu=native`, `-O1 -fsanitize=address,undefined`, and both WebAssembly builds (`tests/wasm/test_wasm.mjs`).
   - Differential fuzzing under ASan/UBSan (`tests/c/fuzz_diff.c`) verifies randomized KeyGen, Encaps/Decaps (including implicit rejection on mutated ciphertexts), KeyCheck, variable-length/context Sign (deterministic & hedged), and adversarial Verify against OpenSSL 4.1.0, `liboqs 0.16.0`, RustCrypto (`ml-kem 0.3.4`, `ml-dsa 0.1.2`), and Cryspen `libcrux-ml-kem 0.0.11`.
 
-## Performance Highlights (Apple M5 Max, `-O3 -mcpu=native`, 11 paired rounds)
+## Apple M5 Max baseline (`2c87cbe`, `-O3 -mcpu=native`, 11 paired rounds)
 
-**51 wins, 0 ties, 0 losses** across all 15 operations against the four tested competitors. [Methodology, raw logs, and Wasm results](BENCHMARKS.md).
+**51 wins, 0 ties, 0 losses** across all 15 operations against the four tested competitors. [Current Zen 5 and M5 Max measurements, methodology, and raw logs](BENCHMARKS.md).
 
 | Suite | Operation order | Native latency (µs) |
 |---|---|---:|
@@ -67,7 +67,9 @@ bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
 
 ## Verification & Benchmarks
 
-Set `CLEVER_BIN` to the CleverLang PR #31 compiler built from `6a4e1a96`.
+Set `CLEVER_BIN` to a CleverLang compiler with PR #36 and PR #37, such as `86576ef0`.
+Regenerate the distribution with `./tools/heavy.sh ./tools/dist.sh`. The C artifact selects
+the wide kernels when compiled with AVX-512F, VL, BW, VBMI, and VBMI2 enabled.
 Set `CLEVER_HEAVY` to the absolute path of CleverLang's `tools/heavy.sh` if the
 checkout is outside `~/projects/clever/cleverlang`.
 

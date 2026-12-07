@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full verification gate for clever-pq:
-#  1. Obligations: clever check; 12 Clever kernel laws; 199+ standalone Lean 4 kernel theorems
+#  1. Obligations: clever check; 13 Clever kernel laws; 199+ standalone Lean 4 kernel theorems
 #     (0 sorry/axiom/admit/native_decide); 31/31 @noabort(strict) exports matching tests/noabort.expect;
 #     0 trap sites (C & Wasm); 0 __builtin_trap in dist/clever_pq.c; 0 reachable trap checks in
 #     dist/clever_pq.wasm (direct) and dist/clever_pq.llvm.wasm (LLVM SIMD128); 0 `unsafe` in src/.
