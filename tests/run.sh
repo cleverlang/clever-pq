@@ -99,8 +99,10 @@ bash -euo pipefail -c "
 
 step "6. WebAssembly verification (--no-maglev, both Wasm modules)"
 for wasm in dist/clever_pq.wasm dist/clever_pq.llvm.wasm; do
-  node --no-maglev tests/wasm/test_wasm.mjs "$wasm" |
-    grep -Fx "WASM ACVP ($wasm): 1085 passed, 0 failed"
+  wasm_log="$OUT/$(basename "$wasm").acvp.log"
+  node --no-maglev tests/wasm/test_wasm.mjs "$wasm" | tee "$wasm_log"
+  grep -Fxq "WASM ACVP ($wasm): 1085 passed, 0 failed" "$wasm_log" ||
+    fail "unexpected ACVP assertion count on $wasm"
 done
 
 echo "ALL GATE CHECKS PASSED!"
