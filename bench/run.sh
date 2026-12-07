@@ -15,7 +15,7 @@ tools/heavy.sh bash -euo pipefail -c "
     -L$OSSL_PREFIX/lib -lcrypto -L$OQS_PREFIX/lib -loqs \
     -Wl,-rpath,$OSSL_PREFIX/lib -Wl,-rpath,$OQS_PREFIX/lib \
     -o out/bench/bench_pq
-  out/bench/bench_pq $ROUNDS | tee bench/results/native-r2-${ROUNDS}r.txt
+  out/bench/bench_pq $ROUNDS | tee bench/results/native-r3-${ROUNDS}r.txt
   echo
-  node --no-maglev bench/wasm/bench_wasm.mjs dist/clever_pq.wasm dist/clever_pq.llvm.wasm $ROUNDS | tee bench/results/wasm-r2-${ROUNDS}r.txt
+  node --no-maglev bench/wasm/bench_wasm.mjs dist/clever_pq.wasm dist/clever_pq.llvm.wasm $ROUNDS | tee bench/results/wasm-r3-${ROUNDS}r.txt
 "
