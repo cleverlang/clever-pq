@@ -63,23 +63,25 @@ fun shake256Absorb(s: &mut Array<U64, 25>, pos0: U64, inp: &Bytes): U64 {
       }
     }
   }
-  // Remaining bytes (or unaligned stream)
+  // Continue an existing block with whole lanes whenever the sponge is lane-aligned.
   for (k in 0u64 until n) {
-    if (off < n) {
-      val byte = inp[off].toU64()
-      val lane = pos >> 3
-      val sh = ((pos & 7u64) << 3).truncU32()
+    if (off >= n) { break }
+    val lane = pos >> 3
+    val byteInLane = pos & 7u64
+    if (lane < 17u64 && byteInLane == 0u64 && n - off >= 8u64) {
+      s[lane] = s[lane] ^ inp.loadLe64(off)
+      pos = pos +% 8u64
+      off = off +% 8u64
+    } else {
       if (lane < 17u64) {
-        s[lane] = s[lane] ^ (byte << sh)
+        s[lane] = s[lane] ^ (inp[off].toU64() << (byteInLane << 3).truncU32())
       }
       pos = pos +% 1u64
-      if (pos >= 136u64) {
-        keccakF1600(s)
-        pos = 0u64
-      }
       off = off +% 1u64
-    } else {
-      return pos
+    }
+    if (pos >= 136u64) {
+      keccakF1600(s)
+      pos = 0u64
     }
   }
   pos
@@ -229,21 +231,23 @@ fun shake256AbsorbSecret(s: &mut Array<Secret<U64>, 25>, pos0: U64, inp: &Slice<
     }
   }
   for (k in 0u64 until n) {
-    if (off < n) {
-      val byte = inp[off].toU64()
-      val lane = pos >> 3
-      val sh = ((pos & 7u64) << 3).truncU32()
+    if (off >= n) { break }
+    val lane = pos >> 3
+    val byteInLane = pos & 7u64
+    if (lane < 17u64 && byteInLane == 0u64 && n - off >= 8u64) {
+      s[lane] = s[lane] ^ inp.loadLe64(off)
+      pos = pos +% 8u64
+      off = off +% 8u64
+    } else {
       if (lane < 17u64) {
-        s[lane] = s[lane] ^ (byte << sh)
+        s[lane] = s[lane] ^ (inp[off].toU64() << (byteInLane << 3).truncU32())
       }
       pos = pos +% 1u64
-      if (pos >= 136u64) {
-        keccakF1600Secret(s)
-        pos = 0u64
-      }
       off = off +% 1u64
-    } else {
-      return pos
+    }
+    if (pos >= 136u64) {
+      keccakF1600Secret(s)
+      pos = 0u64
     }
   }
   pos
