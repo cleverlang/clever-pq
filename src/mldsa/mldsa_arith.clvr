@@ -857,15 +857,15 @@ fun dsaSampleNtt(p: &mut Array<U32, 256>, rho: &Array<U8, 32>, s: U8, r: U8) {
   }
 }
 
-fun dsaSampleNtt2(
-  p0: &mut Array<U32, 256>,
-  p1: &mut Array<U32, 256>,
+private fun dsaSampleNtt2Buf(
+  t0: &mut Array<U32, 320>,
+  t1: &mut Array<U32, 320>,
   rho: &Array<U8, 32>,
   s0: U8,
   r0: U8,
   s1: U8,
   r1: U8
-) {
+): Bool {
   var seed0: Array<U8, 34> = [0u8; 34]
   var seed1: Array<U8, 34> = [0u8; 34]
   seed0.sub(0u64, 32u64).copyFrom(rho)
@@ -876,8 +876,6 @@ fun dsaSampleNtt2(
   var st1: Array<U64, 25> = [0u64; 25]
   var buf0: Array<U8, 168> = [0u8; 168]
   var buf1: Array<U8, 168> = [0u8; 168]
-  var t0: Array<U32, 320> = [0u32; 320]
-  var t1: Array<U32, 320> = [0u32; 320]
   shake128Start34(st0, seed0)
   shake128Start34(st1, seed1)
   var n0 = 0u64
@@ -886,12 +884,49 @@ fun dsaSampleNtt2(
     shake128Block2(st0, st1, buf0, buf1)
     if (n0 < 256u64) { n0 = dsaRejNttBlock(t0, buf0, n0) }
     if (n1 < 256u64) { n1 = dsaRejNttBlock(t1, buf1, n1) }
-    if (n0 >= 256u64 && n1 >= 256u64) {
-      p0.copyFrom(t0.sub(0u64, 256u64))
-      p1.copyFrom(t1.sub(0u64, 256u64))
-      return
+    if (n0 >= 256u64 && n1 >= 256u64) { return true }
+  }
+  false
+}
+
+fun dsaSampleNtt2(
+  p0: &mut Array<U32, 256>,
+  p1: &mut Array<U32, 256>,
+  rho: &Array<U8, 32>,
+  s0: U8,
+  r0: U8,
+  s1: U8,
+  r1: U8
+) {
+  var t0: Array<U32, 320> = [0u32; 320]
+  var t1: Array<U32, 320> = [0u32; 320]
+  if (dsaSampleNtt2Buf(t0, t1, rho, s0, r0, s1, r1)) {
+    p0.copyFrom(t0.sub(0u64, 256u64))
+    p1.copyFrom(t1.sub(0u64, 256u64))
+  }
+}
+
+// Evaluate two adjacent rows of A * v in NTT order. Each pair of SHAKE128
+// streams shares a column, so the two products also share the input polynomial.
+fun dsaExpandMulPair(
+  out: &mut Array<Secret<U32>, 512>,
+  v: &Slice<Secret<U32>>,
+  rho: &Array<U8, 32>,
+  row: U8
+) {
+  var a0: Array<U32, 320> = [0u32; 320]
+  var a1: Array<U32, 320> = [0u32; 320]
+  var acc0: Array<Secret<U64>, 256> = [0u64; 256]
+  var acc1: Array<Secret<U64>, 256> = [0u64; 256]
+  for (col, poly in v.chunksExact(256)) {
+    val nonce = col.truncU8()
+    if (dsaSampleNtt2Buf(a0, a1, rho, nonce, row, nonce, row +% 1u8)) {
+      dsaMulAcc(acc0, a0.sub(0u64, 256u64), poly)
+      dsaMulAcc(acc1, a1.sub(0u64, 256u64), poly)
     }
   }
+  dsaAccReduce(out.sub(0u64, 256u64), acc0)
+  dsaAccReduce(out.sub(256u64, 256u64), acc1)
 }
 
 // RejBoundedPoly for eta = 2 (ML-DSA-44 & ML-DSA-87). Only the acceptance predicate

@@ -115,9 +115,6 @@ fun mldsa44Keygen(
   for (i in 0u64 until 64u64) { rhoPrime[i] = h[32u64 + i] }
   pk.sub(0u64, 32u64).copyFrom(rho)
 
-  var a: Array<U32, 4096> = [0u32; 4096]
-  dsa44ExpandA(a, rho)
-
   var s1: Array<Secret<U32>, 1024> = [0u32; 1024]
   var s2: Array<Secret<U32>, 1024> = [0u32; 1024]
   dsaSampleEta2x2(s1.sub(0u64, 256u64), s1.sub(256u64, 256u64), rhoPrime, 0u16, 1u16)
@@ -131,25 +128,24 @@ fun mldsa44Keygen(
     dsaNtt(s1.sub(256u64 * i, 256u64))
   }
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var t: Array<Secret<U32>, 512> = [0u32; 512]
   var t1: Array<U32, 256> = [0u32; 256]
   var t0: Array<Secret<U32>, 256> = [0u32; 256]
-  for (i in 0u64 until 4u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 4u64) {
-      dsaMulAcc(acc, a.sub(1024u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 2u64) {
+    dsaExpandMulPair(t, s1, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaInvNttMont(t.sub(off, 256u64))
+      dsaPolyAdd(t.sub(off, 256u64), s2.sub(256u64 * i, 256u64))
+      for (c in 0u64 until 256u64) {
+        val (hi, lo) = dsaPower2Round(t[off + c])
+        t1[c] = declassify(hi)
+        t0[c] = lo
+      }
+      dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+      dsaPackT0(sk.sub(896u64 + 416u64 * i, 416u64), t0)
     }
-    dsaAccReduce(t, acc)
-    dsaInvNttMont(t)
-    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
-    for (c in 0u64 until 256u64) {
-      val (hi, lo) = dsaPower2Round(t[c])
-      t1[c] = declassify(hi)
-      t0[c] = lo
-    }
-    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
-    dsaPackT0(sk.sub(896u64 + 416u64 * i, 416u64), t0)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
@@ -341,8 +337,6 @@ fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 24
 
   var rho: Array<U8, 32> = [0u8; 32]
   rho.copyFrom(pk.sub(0u64, 32u64))
-  var a: Array<U32, 4096> = [0u32; 4096]
-  dsa44ExpandA(a, rho)
 
   var cPoly: Array<U32, 256> = [0u32; 256]
   dsaSampleInBall(cPoly, sig.sub(0u64, 32u64), 39u64)
@@ -350,30 +344,29 @@ fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 24
   for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
   dsaNtt(cHat)
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var az: Array<Secret<U32>, 512> = [0u32; 512]
   var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
   var w1Packed: Array<U8, 768> = [0u8; 768]
 
-  for (i in 0u64 until 4u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 4u64) {
-      dsaMulAcc(acc, a.sub(1024u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 2u64) {
+    dsaExpandMulPair(az, z, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
+      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaNtt(t1)
+      dsaPointwiseMont(ct1, cHat, t1)
+      dsaPolySubInPlace(az.sub(off, 256u64), ct1)
+      dsaInvNttMont(az.sub(off, 256u64))
+      for (c in 0u64 until 256u64) {
+        w1[c] = dsaUseHint44(h[256u64 * i + c], declassify(az[off + c]))
+      }
+      dsaPackW1_6Public(w1Packed.sub(192u64 * i, 192u64), w1)
     }
-    dsaAccReduce(az, acc)
-    dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-    for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
-    dsaNtt(t1)
-    dsaPointwiseMont(ct1, cHat, t1)
-    dsaPolySubInPlace(az, ct1)
-    dsaInvNttMont(az)
-    for (c in 0u64 until 256u64) {
-      w1[c] = dsaUseHint44(h[256u64 * i + c], declassify(az[c]))
-    }
-    dsaPackW1_6Public(w1Packed.sub(192u64 * i, 192u64), w1)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
@@ -454,9 +447,6 @@ fun mldsa65Keygen(
   for (i in 0u64 until 64u64) { rhoPrime[i] = h[32u64 + i] }
   pk.sub(0u64, 32u64).copyFrom(rho)
 
-  var a: Array<U32, 7680> = [0u32; 7680]
-  dsa65ExpandA(a, rho)
-
   var s1: Array<Secret<U32>, 1280> = [0u32; 1280]
   var s2: Array<Secret<U32>, 1536> = [0u32; 1536]
   dsaSampleEta4x2(s1.sub(0u64, 256u64), s1.sub(256u64, 256u64), rhoPrime, 0u16, 1u16)
@@ -474,25 +464,24 @@ fun mldsa65Keygen(
     dsaPackEta4(sk.sub(768u64 + 128u64 * i, 128u64), s2.sub(256u64 * i, 256u64))
   }
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var t: Array<Secret<U32>, 512> = [0u32; 512]
   var t1: Array<U32, 256> = [0u32; 256]
   var t0: Array<Secret<U32>, 256> = [0u32; 256]
-  for (i in 0u64 until 6u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 5u64) {
-      dsaMulAcc(acc, a.sub(1280u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 3u64) {
+    dsaExpandMulPair(t, s1, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaInvNttMont(t.sub(off, 256u64))
+      dsaPolyAdd(t.sub(off, 256u64), s2.sub(256u64 * i, 256u64))
+      for (c in 0u64 until 256u64) {
+        val (hi, lo) = dsaPower2Round(t[off + c])
+        t1[c] = declassify(hi)
+        t0[c] = lo
+      }
+      dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+      dsaPackT0(sk.sub(1536u64 + 416u64 * i, 416u64), t0)
     }
-    dsaAccReduce(t, acc)
-    dsaInvNttMont(t)
-    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
-    for (c in 0u64 until 256u64) {
-      val (hi, lo) = dsaPower2Round(t[c])
-      t1[c] = declassify(hi)
-      t0[c] = lo
-    }
-    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
-    dsaPackT0(sk.sub(1536u64 + 416u64 * i, 416u64), t0)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
@@ -685,8 +674,6 @@ fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 33
 
   var rho: Array<U8, 32> = [0u8; 32]
   rho.copyFrom(pk.sub(0u64, 32u64))
-  var a: Array<U32, 7680> = [0u32; 7680]
-  dsa65ExpandA(a, rho)
 
   var cPoly: Array<U32, 256> = [0u32; 256]
   dsaSampleInBall(cPoly, sig.sub(0u64, 48u64), 49u64)
@@ -694,30 +681,29 @@ fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 33
   for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
   dsaNtt(cHat)
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var az: Array<Secret<U32>, 512> = [0u32; 512]
   var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
   var w1Packed: Array<U8, 768> = [0u8; 768]
 
-  for (i in 0u64 until 6u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 5u64) {
-      dsaMulAcc(acc, a.sub(1280u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 3u64) {
+    dsaExpandMulPair(az, z, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
+      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaNtt(t1)
+      dsaPointwiseMont(ct1, cHat, t1)
+      dsaPolySubInPlace(az.sub(off, 256u64), ct1)
+      dsaInvNttMont(az.sub(off, 256u64))
+      for (c in 0u64 until 256u64) {
+        w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[off + c]))
+      }
+      dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
     }
-    dsaAccReduce(az, acc)
-    dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-    for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
-    dsaNtt(t1)
-    dsaPointwiseMont(ct1, cHat, t1)
-    dsaPolySubInPlace(az, ct1)
-    dsaInvNttMont(az)
-    for (c in 0u64 until 256u64) {
-      w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[c]))
-    }
-    dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
@@ -798,9 +784,6 @@ fun mldsa87Keygen(
   for (i in 0u64 until 64u64) { rhoPrime[i] = h[32u64 + i] }
   pk.sub(0u64, 32u64).copyFrom(rho)
 
-  var a: Array<U32, 14336> = [0u32; 14336]
-  dsa87ExpandA(a, rho)
-
   var s1: Array<Secret<U32>, 1792> = [0u32; 1792]
   var s2: Array<Secret<U32>, 2048> = [0u32; 2048]
   dsaSampleEta2x2(s1.sub(0u64, 256u64), s1.sub(256u64, 256u64), rhoPrime, 0u16, 1u16)
@@ -820,25 +803,24 @@ fun mldsa87Keygen(
     dsaPackEta2(sk.sub(800u64 + 96u64 * i, 96u64), s2.sub(256u64 * i, 256u64))
   }
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var t: Array<Secret<U32>, 512> = [0u32; 512]
   var t1: Array<U32, 256> = [0u32; 256]
   var t0: Array<Secret<U32>, 256> = [0u32; 256]
-  for (i in 0u64 until 8u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 7u64) {
-      dsaMulAcc(acc, a.sub(1792u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 4u64) {
+    dsaExpandMulPair(t, s1, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaInvNttMont(t.sub(off, 256u64))
+      dsaPolyAdd(t.sub(off, 256u64), s2.sub(256u64 * i, 256u64))
+      for (c in 0u64 until 256u64) {
+        val (hi, lo) = dsaPower2Round(t[off + c])
+        t1[c] = declassify(hi)
+        t0[c] = lo
+      }
+      dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+      dsaPackT0(sk.sub(1568u64 + 416u64 * i, 416u64), t0)
     }
-    dsaAccReduce(t, acc)
-    dsaInvNttMont(t)
-    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
-    for (c in 0u64 until 256u64) {
-      val (hi, lo) = dsaPower2Round(t[c])
-      t1[c] = declassify(hi)
-      t0[c] = lo
-    }
-    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
-    dsaPackT0(sk.sub(1568u64 + 416u64 * i, 416u64), t0)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
@@ -1032,8 +1014,6 @@ fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 46
 
   var rho: Array<U8, 32> = [0u8; 32]
   rho.copyFrom(pk.sub(0u64, 32u64))
-  var a: Array<U32, 14336> = [0u32; 14336]
-  dsa87ExpandA(a, rho)
 
   var cPoly: Array<U32, 256> = [0u32; 256]
   dsaSampleInBall(cPoly, sig.sub(0u64, 64u64), 60u64)
@@ -1041,30 +1021,29 @@ fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 46
   for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
   dsaNtt(cHat)
 
-  var acc: Array<Secret<U64>, 256> = [0u64; 256]
-  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var az: Array<Secret<U32>, 512> = [0u32; 512]
   var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
   var w1Packed: Array<U8, 1024> = [0u8; 1024]
 
-  for (i in 0u64 until 8u64) {
-    acc.fill(0u64)
-    for (j in 0u64 until 7u64) {
-      dsaMulAcc(acc, a.sub(1792u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+  for (pair in 0u64 until 4u64) {
+    dsaExpandMulPair(az, z, rho, (2u64 * pair).truncU8())
+    for (lane in 0u64 until 2u64) {
+      val i = 2u64 * pair + lane
+      val off = 256u64 * lane
+      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
+      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaNtt(t1)
+      dsaPointwiseMont(ct1, cHat, t1)
+      dsaPolySubInPlace(az.sub(off, 256u64), ct1)
+      dsaInvNttMont(az.sub(off, 256u64))
+      for (c in 0u64 until 256u64) {
+        w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[off + c]))
+      }
+      dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
     }
-    dsaAccReduce(az, acc)
-    dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-    for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
-    dsaNtt(t1)
-    dsaPointwiseMont(ct1, cHat, t1)
-    dsaPolySubInPlace(az, ct1)
-    dsaInvNttMont(az)
-    for (c in 0u64 until 256u64) {
-      w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[c]))
-    }
-    dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
   }
 
   var st: Array<U64, 25> = [0u64; 25]
