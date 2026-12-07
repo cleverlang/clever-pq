@@ -9,41 +9,55 @@ import self.keccak.*
 // ciphertext is typed `Secret<..>`. Only genuinely public outputs (rho, encapsulation key ek,
 // ciphertext ct, and the boolean result of key checks) cross `declassify`.
 
-// ---- Matrix expansion (2x batched SHAKE128 with ARMv8.2 SHA-3) ----
+// ---- Matrix expansion (3x batched SHAKE128 with ARMv8.2 SHA-3) ----
 
 private fun mlkemMatrix768(a: &mut Array<U16, 2304>, rho: &Array<U8, 32>, transpose: Bool) {
   var s0: Array<U8, 34> = [0u8; 34]
-  var s1: Array<U8, 34> = [0u8; 34]
   s0.sub(0u64, 32u64).copyFrom(rho)
+  var s1: Array<U8, 34> = [0u8; 34]
   s1.sub(0u64, 32u64).copyFrom(rho)
-  for (k in 0u64 until 4u64) {
-    val e0 = 2u64 * k
-    val e1 = e0 + 1u64
-    s0[32] = (if (transpose) { e0 / 3u64 } else { e0 % 3u64 }).truncU8()
-    s0[33] = (if (transpose) { e0 % 3u64 } else { e0 / 3u64 }).truncU8()
-    s1[32] = (if (transpose) { e1 / 3u64 } else { e1 % 3u64 }).truncU8()
-    s1[33] = (if (transpose) { e1 % 3u64 } else { e1 / 3u64 }).truncU8()
-    mlkemSampleNtt2(a.sub(512u64 * k, 256u64), a.sub(512u64 * k + 256u64, 256u64), s0, s1)
+  var s2: Array<U8, 34> = [0u8; 34]
+  s2.sub(0u64, 32u64).copyFrom(rho)
+  for (row in 0u64 until 3u64) {
+    s0[32] = if (transpose) { row.truncU8() } else { 0u8 }
+    s0[33] = if (transpose) { 0u8 } else { row.truncU8() }
+    s1[32] = if (transpose) { row.truncU8() } else { 1u8 }
+    s1[33] = if (transpose) { 1u8 } else { row.truncU8() }
+    s2[32] = if (transpose) { row.truncU8() } else { 2u8 }
+    s2[33] = if (transpose) { 2u8 } else { row.truncU8() }
+    val off = 768u64 * row
+    mlkemSampleNtt3(
+      a.sub(off, 256u64),
+      a.sub(off + 256u64, 256u64),
+      a.sub(off + 512u64, 256u64),
+      s0, s1, s2
+    )
   }
-  s0[32] = 2u8
-  s0[33] = 2u8
-  mlkemSampleNtt(a.sub(2048u64, 256u64), s0)
 }
 
 private fun mlkemMatrix1024(a: &mut Array<U16, 4096>, rho: &Array<U8, 32>, transpose: Bool) {
   var s0: Array<U8, 34> = [0u8; 34]
   var s1: Array<U8, 34> = [0u8; 34]
+  var s2: Array<U8, 34> = [0u8; 34]
   s0.sub(0u64, 32u64).copyFrom(rho)
   s1.sub(0u64, 32u64).copyFrom(rho)
-  for (k in 0u64 until 8u64) {
-    val e0 = 2u64 * k
+  s2.sub(0u64, 32u64).copyFrom(rho)
+  for (k in 0u64 until 5u64) {
+    val e0 = 3u64 * k
     val e1 = e0 + 1u64
+    val e2 = e0 + 2u64
     s0[32] = (if (transpose) { e0 >> 2 } else { e0 & 3u64 }).truncU8()
     s0[33] = (if (transpose) { e0 & 3u64 } else { e0 >> 2 }).truncU8()
     s1[32] = (if (transpose) { e1 >> 2 } else { e1 & 3u64 }).truncU8()
     s1[33] = (if (transpose) { e1 & 3u64 } else { e1 >> 2 }).truncU8()
-    mlkemSampleNtt2(a.sub(512u64 * k, 256u64), a.sub(512u64 * k + 256u64, 256u64), s0, s1)
+    s2[32] = (if (transpose) { e2 >> 2 } else { e2 & 3u64 }).truncU8()
+    s2[33] = (if (transpose) { e2 & 3u64 } else { e2 >> 2 }).truncU8()
+    val off = 768u64 * k
+    mlkemSampleNtt3(a.sub(off, 256u64), a.sub(off + 256u64, 256u64), a.sub(off + 512u64, 256u64), s0, s1, s2)
   }
+  s0[32] = 3u8
+  s0[33] = 3u8
+  mlkemSampleNtt(a.sub(3840u64, 256u64), s0)
 }
 
 // =========================================================================

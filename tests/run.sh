@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full verification gate for clever-pq:
-#  1. Obligations: clever check; 12 Clever kernel laws; 199 standalone Lean 4 kernel theorems
+#  1. Obligations: clever check; 12 Clever kernel laws; 199+ standalone Lean 4 kernel theorems
 #     (0 sorry/axiom/admit/native_decide); 31/31 @noabort(strict) exports matching tests/noabort.expect;
 #     0 trap sites (C & Wasm); 0 __builtin_trap in dist/clever_pq.c; 0 reachable trap checks in
 #     dist/clever_pq.wasm (direct) and dist/clever_pq.llvm.wasm (LLVM SIMD128); 0 `unsafe` in src/.
@@ -13,6 +13,9 @@
 #  6. dist/ reproducibility: tools/dist.sh regenerates all 4 dist/ artifacts byte-for-byte.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${CLEVER_PQ_HEAVY_LOCKED:-} != 1 ]]; then
+  exec tools/heavy.sh ./tests/run.sh "$@"
+fi
 
 export CLEVER_TV=strict
 export PATH="$HOME/.elan/bin:$PATH"
@@ -27,7 +30,7 @@ step() { echo "== $*"; }
 
 step "1. obligations, proofs, safety & zero traps"
 $C check src/api.clvr > /dev/null
-unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/\bunsafe\b/) print FILENAME ":" NR ":" $0 }' $(find src -name '*.clvr' | sort) || true)
+unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/(^|[^[:alnum:]_])unsafe([^[:alnum:]_]|$)/) print FILENAME ":" FNR ":" $0 }' $(find src -name '*.clvr' | sort))
 [[ -z $unsafe_hits ]] || fail "unsafe found in src/: $unsafe_hits"
 
 for f in src/keccak/keccak.clvr src/mlkem/mlkem_arith.clvr src/mldsa/mldsa_arith.clvr; do
@@ -44,12 +47,12 @@ grep '^noabort' "$OUT/api_prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort
 echo "   $(wc -l < tests/noabort.expect | tr -d ' ')/31 exports @noabort(strict)"
 
 for target in c wasm; do
-  sites=$(python3 -I tools/sites.py src/api.clvr --target "$target" 2>&1 | grep -c '^src/' || true)
-  [[ $sites == 0 ]] || { python3 -I tools/sites.py src/api.clvr --target "$target"; fail "trap sites on $target"; }
+  sites=$(python3 -I tools/sites.py src/api.clvr --target "$target")
+  [[ -z $sites ]] || { printf '%s\n' "$sites"; fail "trap sites on $target"; }
 done
 echo "   tools/sites.py: 0 trap sites on both C and Wasm"
 
-# Standalone Lean 4 proofs (199 theorems, 0 sorry/axiom/admit/native_decide)
+# Standalone Lean 4 proofs (0 sorry/axiom/admit/native_decide)
 bad_lean=$(grep -rnE '\b(sorry|admit|native_decide)\b|^axiom\b' proofs/PqProofs.lean proofs/PqProofs/ || true)
 [[ -z $bad_lean ]] || fail "forbidden Lean construct: $bad_lean"
 tools/heavy.sh bash -c 'cd proofs && lake build PqProofs PqProofs.Audit' > "$OUT/lean.log" 2>&1 \
@@ -76,15 +79,15 @@ python3 -I tools/wasm_traps.py dist/clever_pq.llvm.wasm > "$OUT/traps_llvm.log" 
 echo "   dist/ current; 0 C traps; 0 reachable trap checks in both Wasm modules"
 
 step "4. NIST ACVP FIPS 203 & FIPS 204 KATs (640 vectors, -O3 + ASan/UBSan)"
-tools/heavy.sh bash -c "
+bash -euo pipefail -c "
   clang -O3 -mcpu=native -w -I dist tests/c/test_acvp.c dist/clever_pq.c -o $OUT/test_acvp
-  $OUT/test_acvp | tail -n 1
+  $OUT/test_acvp | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
   clang -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -w -I dist tests/c/test_acvp.c dist/clever_pq.c -o $OUT/test_acvp_asan
-  $OUT/test_acvp_asan | tail -n 1
+  $OUT/test_acvp_asan | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
 "
 
 step "5. ASan/UBSan differential fuzzing vs OpenSSL 4.1.0, liboqs 0.16.0, RustCrypto & libcrux"
-tools/heavy.sh bash -c "
+bash -euo pipefail -c "
   clang -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -w \
     -I dist -I bench/rust -I $OSSL_PREFIX/include -I $OQS_PREFIX/include \
     tests/c/fuzz_diff.c dist/clever_pq.c bench/rust/target/release/librust_pq.a \
@@ -95,7 +98,11 @@ tools/heavy.sh bash -c "
 "
 
 step "6. WebAssembly verification (--no-maglev, both Wasm modules)"
-node --no-maglev tests/wasm/test_wasm.mjs dist/clever_pq.wasm
-node --no-maglev tests/wasm/test_wasm.mjs dist/clever_pq.llvm.wasm
+for wasm in dist/clever_pq.wasm dist/clever_pq.llvm.wasm; do
+  wasm_log="$OUT/$(basename "$wasm").acvp.log"
+  node --no-maglev tests/wasm/test_wasm.mjs "$wasm" | tee "$wasm_log"
+  grep -Fxq "WASM ACVP ($wasm): 1085 passed, 0 failed" "$wasm_log" ||
+    fail "unexpected ACVP assertion count on $wasm"
+done
 
 echo "ALL GATE CHECKS PASSED!"

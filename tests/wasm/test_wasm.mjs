@@ -23,7 +23,7 @@ function bytesEq(a, b) {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
-function parseVecs(path, limit = 10) {
+function parseVecs(path) {
   const txt = fs.readFileSync(path, "utf8");
   const out = [];
   let cur = {};
@@ -33,7 +33,6 @@ function parseVecs(path, limit = 10) {
       if (Object.keys(cur).length) {
         out.push(cur);
         cur = {};
-        if (out.length >= limit) break;
       }
       continue;
     }
@@ -41,7 +40,7 @@ function parseVecs(path, limit = 10) {
     const eq = line.indexOf("=");
     if (eq >= 0) cur[line.slice(0, eq)] = line.slice(eq + 1);
   }
-  if (Object.keys(cur).length && out.length < limit) out.push(cur);
+  if (Object.keys(cur).length) out.push(cur);
   return out;
 }
 
@@ -63,7 +62,7 @@ function check(label, ok) {
 
 // ML-KEM-768 & 1024
 for (const [tag, ekLen, dkLen, ctLen] of [["768", 1184, 2400, 1088], ["1024", 1568, 3168, 1568]]) {
-  for (const v of parseVecs(`tests/vectors/mlkem${tag}_keygen.vec`, 5)) {
+  for (const v of parseVecs(`tests/vectors/mlkem${tag}_keygen.vec`)) {
     resetBump();
     const pEk = alloc(ekLen), pDk = alloc(dkLen);
     const pD = writeBuf(hexToBytes(v.d)), pZ = writeBuf(hexToBytes(v.z));
@@ -71,7 +70,7 @@ for (const [tag, ekLen, dkLen, ctLen] of [["768", 1184, 2400, 1088], ["1024", 15
     check(`mlkem${tag} keygen ek tc=${v.tcId}`, bytesEq(readBuf(pEk, ekLen), hexToBytes(v.ek)));
     check(`mlkem${tag} keygen dk tc=${v.tcId}`, bytesEq(readBuf(pDk, dkLen), hexToBytes(v.dk)));
   }
-  for (const v of parseVecs(`tests/vectors/mlkem${tag}_encapdecap.vec`, 55)) {
+  for (const v of parseVecs(`tests/vectors/mlkem${tag}_encapdecap.vec`)) {
     resetBump();
     if (v.function === "encapsulation") {
       const pCt = alloc(ctLen), pSs = alloc(32);
@@ -98,7 +97,7 @@ for (const [tag, ekLen, dkLen, ctLen] of [["768", 1184, 2400, 1088], ["1024", 15
 
 // ML-DSA-44, 65, 87
 for (const [tag, pkLen, skLen, sigLen] of [["44", 1312, 2560, 2420], ["65", 1952, 4032, 3309], ["87", 2592, 4896, 4627]]) {
-  for (const v of parseVecs(`tests/vectors/mldsa${tag}_keygen.vec`, 3)) {
+  for (const v of parseVecs(`tests/vectors/mldsa${tag}_keygen.vec`)) {
     resetBump();
     const pPk = alloc(pkLen), pSk = alloc(skLen);
     const pSeed = writeBuf(hexToBytes(v.seed));
@@ -106,7 +105,7 @@ for (const [tag, pkLen, skLen, sigLen] of [["44", 1312, 2560, 2420], ["65", 1952
     check(`mldsa${tag} keygen pk tc=${v.tcId}`, bytesEq(readBuf(pPk, pkLen), hexToBytes(v.pk)));
     check(`mldsa${tag} keygen sk tc=${v.tcId}`, bytesEq(readBuf(pSk, skLen), hexToBytes(v.sk)));
   }
-  for (const v of parseVecs(`tests/vectors/mldsa${tag}_siggen.vec`, 6)) {
+  for (const v of parseVecs(`tests/vectors/mldsa${tag}_siggen.vec`)) {
     resetBump();
     const pSig = alloc(sigLen);
     const pSk = writeBuf(hexToBytes(v.sk));
@@ -124,9 +123,10 @@ for (const [tag, pkLen, skLen, sigLen] of [["44", 1312, 2560, 2420], ["65", 1952
       const pMsg = writeBuf(msg);
       ok = ex[`pq_mldsa${tag}_sign_internal`](pSig, pSk, pMsg, BigInt(msg.length), pRnd);
     }
-    check(`mldsa${tag} siggen tc=${v.tcId}`, ok !== 0 && bytesEq(readBuf(pSig, sigLen), hexToBytes(v.signature)));
+    check(`mldsa${tag} siggen ok tc=${v.tcId}`, ok !== 0);
+    check(`mldsa${tag} siggen sig tc=${v.tcId}`, bytesEq(readBuf(pSig, sigLen), hexToBytes(v.signature)));
   }
-  for (const v of parseVecs(`tests/vectors/mldsa${tag}_sigver.vec`, 12)) {
+  for (const v of parseVecs(`tests/vectors/mldsa${tag}_sigver.vec`)) {
     resetBump();
     const pPk = writeBuf(hexToBytes(v.pk));
     const pSig = writeBuf(hexToBytes(v.signature));

@@ -427,6 +427,17 @@ theorem intt_ntt_roundtrip (f : Fin 256 → Int) (i : Fin 256) :
     rw [← Int.mul_assoc, Int.mul_comm INV256 256]
   rw [hre, Int.mul_emod, inv256_correct, Int.one_mul, Int.emod_emod]
 
+/-- A butterfly in an outer layer has the same endpoints in the strided
+register schedule and the ordinary polynomial order, in either direction. -/
+theorem nttOuterButterflyPartition (len group j r : Nat)
+    (hlen : len = 16 ∨ len = 32 ∨ len = 64 ∨ len = 128)
+    (hj : j < len / 16) (hr : r < 16) :
+    let base := 2 * len * group + 16 * j + r
+    let strided := 16 * (2 * (len / 16) * group + j) + r
+    base = strided ∧ base + len = 16 * (2 * (len / 16) * group + j + len / 16) + r ∧
+      base % 16 = r ∧ (base + len) % 16 = r := by
+  rcases hlen with rfl | rfl | rfl | rfl <;> dsimp <;> omega
+
 /-! ### 6. Rejection-Sampling Bounds (FIPS 204 Algs 14, 15, 29, 30, 31) -/
 
 /-- FIPS 204 Algorithm 14 CoeffFromThreeBytes: 23-bit candidate from 3 bytes. -/

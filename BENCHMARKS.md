@@ -6,7 +6,7 @@ Single-threaded latency benchmarks of **clever-pq** (NIST FIPS 203 ML-KEM-768/10
 
 - **CPU**: Apple M5 Max (arm64, ARMv8.2-A + NEON + SHA3)
 - **OS**: macOS (Darwin 27.3.0)
-- **Clever compiler**: `CLEVER_TV=strict`, `--require-noabort` (31/31 `@noabort(strict)` exports, 0 trap sites, 0 `unsafe`, 0 `__builtin_trap`)
+- **Clever compiler**: CleverLang PR #31 at `6a4e1a96`, `CLEVER_TV=strict`, `--require-noabort` (31/31 `@noabort(strict)` exports, 0 trap sites, 0 `unsafe`, 0 `__builtin_trap`)
 - **C compiler**: Apple Clang (`-O3 -mcpu=native`)
 - **Competitors**:
   - **OpenSSL 4.1.0** (`/opt/homebrew/opt/openssl@4`, Homebrew prebuilt arm64 bottle)
@@ -30,42 +30,75 @@ Single-threaded latency benchmarks of **clever-pq** (NIST FIPS 203 ML-KEM-768/10
 
 ## Native Head-to-Head Results (11 rounds, `-O3 -mcpu=native`)
 
-Raw log: [`bench/results/native-r2-11r.txt`](bench/results/native-r2-11r.txt).
+Raw log: [`bench/results/native-r3-11r.txt`](bench/results/native-r3-11r.txt).
 
 ### NIST FIPS 203 — ML-KEM-768 & ML-KEM-1024
 
 | Operation | Clever | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
 |---|---:|---:|---:|---:|---:|
-| ML-KEM-768 KeyGen | **6.06 us** | 22.11 us (**3.65x**) | 9.62 us (**1.59x**) | 23.73 us (**3.92x**) | 9.09 us (**1.50x**) |
-| ML-KEM-768 Encaps | **6.70 us** | 14.68 us (**2.19x**) | 10.81 us (**1.61x**) | 25.46 us (**3.80x**) | 7.72 us (**1.15x**) |
-| ML-KEM-768 Decaps | **7.35 us** | 22.95 us (**3.12x**) | 12.96 us (**1.76x**) | 34.64 us (**4.71x**) | 8.20 us (**1.12x**) |
-| ML-KEM-1024 KeyGen | **8.85 us** | 33.43 us (**3.78x**) | 14.66 us (**1.66x**) | 36.74 us (**4.15x**) | 13.87 us (**1.57x**) |
-| ML-KEM-1024 Encaps | **9.63 us** | 19.86 us (**2.06x**) | 16.25 us (**1.69x**) | 37.33 us (**3.88x**) | 11.08 us (**1.15x**) |
-| ML-KEM-1024 Decaps | **10.79 us** | 30.76 us (**2.85x**) | 19.02 us (**1.76x**) | 48.89 us (**4.53x**) | 11.77 us (**1.09x**) |
+| ML-KEM-768 KeyGen | **4.87 us** | 22.22 us (**4.57x**) | 9.71 us (**2.00x**) | 23.71 us (**4.87x**) | 9.18 us (**1.89x**) |
+| ML-KEM-768 Encaps | **5.46 us** | 14.62 us (**2.68x**) | 10.80 us (**1.98x**) | 25.02 us (**4.59x**) | 7.57 us (**1.39x**) |
+| ML-KEM-768 Decaps | **6.25 us** | 22.89 us (**3.66x**) | 12.98 us (**2.08x**) | 33.82 us (**5.41x**) | 8.11 us (**1.30x**) |
+| ML-KEM-1024 KeyGen | **7.63 us** | 33.14 us (**4.35x**) | 14.62 us (**1.92x**) | 36.08 us (**4.73x**) | 13.34 us (**1.75x**) |
+| ML-KEM-1024 Encaps | **8.48 us** | 19.85 us (**2.34x**) | 16.27 us (**1.92x**) | 36.59 us (**4.31x**) | 10.83 us (**1.28x**) |
+| ML-KEM-1024 Decaps | **9.65 us** | 30.76 us (**3.19x**) | 19.01 us (**1.97x**) | 48.04 us (**4.98x**) | 11.51 us (**1.19x**) |
 
 ### NIST FIPS 204 — ML-DSA-44, ML-DSA-65 & ML-DSA-87
 
 | Operation | Clever | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.1.2 |
 |---|---:|---:|---:|---:|
-| ML-DSA-44 KeyGen | **14.34 us** | 37.64 us (**2.63x**) | 22.83 us (**1.59x**) | 78.02 us (**5.44x**) |
-| ML-DSA-44 Sign | **53.41 us** | 209.92 us (**3.93x**) | 58.76 us (**1.10x**) | 290.71 us (**5.44x**) |
-| ML-DSA-44 Verify | **16.40 us** | 41.74 us (**2.55x**) | 23.59 us (**1.44x**) | 59.24 us (**3.61x**) |
-| ML-DSA-65 KeyGen | **34.05 us** | 74.95 us (**2.20x**) | 42.52 us (**1.25x**) | 138.44 us (**4.07x**) |
-| ML-DSA-65 Sign | **85.25 us** | 346.35 us (**4.06x**) | 92.41 us (**1.08x**) | 479.44 us (**5.62x**) |
-| ML-DSA-65 Verify | **24.97 us** | 61.80 us (**2.47x**) | 38.41 us (**1.54x**) | 80.99 us (**3.24x**) |
-| ML-DSA-87 KeyGen | **40.45 us** | 98.12 us (**2.43x**) | 70.63 us (**1.75x**) | 188.83 us (**4.67x**) |
-| ML-DSA-87 Sign | **96.88 us** | 380.84 us (**3.93x**) | 125.77 us (**1.30x**) | 525.87 us (**5.43x**) |
-| ML-DSA-87 Verify | **42.78 us** | 100.59 us (**2.35x**) | 68.90 us (**1.61x**) | 128.16 us (**3.00x**) |
+| ML-DSA-44 KeyGen | **12.74 us** | 37.47 us (**2.94x**) | 22.84 us (**1.79x**) | 77.61 us (**6.09x**) |
+| ML-DSA-44 Sign | **41.29 us** | 208.05 us (**5.04x**) | 58.41 us (**1.41x**) | 288.38 us (**6.98x**) |
+| ML-DSA-44 Verify | **11.84 us** | 39.00 us (**3.29x**) | 22.05 us (**1.86x**) | 51.15 us (**4.32x**) |
+| ML-DSA-65 KeyGen | **28.21 us** | 71.75 us (**2.54x**) | 40.47 us (**1.43x**) | 130.48 us (**4.63x**) |
+| ML-DSA-65 Sign | **62.23 us** | 323.86 us (**5.20x**) | 89.47 us (**1.44x**) | 455.77 us (**7.32x**) |
+| ML-DSA-65 Verify | **17.53 us** | 60.35 us (**3.44x**) | 37.64 us (**2.15x**) | 79.77 us (**4.55x**) |
+| ML-DSA-87 KeyGen | **31.74 us** | 95.30 us (**3.00x**) | 68.49 us (**2.16x**) | 179.77 us (**5.66x**) |
+| ML-DSA-87 Sign | **74.16 us** | 354.09 us (**4.77x**) | 117.67 us (**1.59x**) | 493.07 us (**6.65x**) |
+| ML-DSA-87 Verify | **29.17 us** | 97.56 us (**3.34x**) | 65.90 us (**2.26x**) | 127.15 us (**4.36x**) |
 
 ### Native Summary Scorecard
 
 | Competitor | Wins | Ties | Losses | Speedup Range |
 |---|---:|---:|---:|---:|
-| OpenSSL 4.1.0 | **15** | 0 | 0 | **2.06x – 4.06x** |
-| liboqs 0.16.0 | **15** | 0 | 0 | **1.08x – 1.76x** |
-| RustCrypto (`ml-kem 0.3.4` / `ml-dsa 0.1.2`) | **15** | 0 | 0 | **3.00x – 5.62x** |
-| Cryspen `libcrux-ml-kem 0.0.11` (ML-KEM only) | **6** | 0 | 0 | **1.09x – 1.57x** |
-| **Total** | **51** | **0** | **0** | **1.08x – 5.62x** |
+| OpenSSL 4.1.0 | **15** | 0 | 0 | **2.34x – 5.20x** |
+| liboqs 0.16.0 | **15** | 0 | 0 | **1.41x – 2.26x** |
+| RustCrypto | **15** | 0 | 0 | **4.31x – 7.32x** |
+| Cryspen libcrux-ml-kem 0.0.11 | **6** | 0 | 0 | **1.19x – 1.89x** |
+| **Total** | **51** | **0** | **0** | **1.19x – 7.32x** |
+
+## Round 3 Optimization Results
+
+The baseline is commit `94e0ff2`. Its published medians and a fresh 11-round rerun are both shown. [Fresh baseline log](bench/results/native-baseline-11r.txt).
+
+| Operation | Published baseline (µs) | Fresh baseline (µs) | Round 3 (µs) | Speedup vs published |
+|---|---:|---:|---:|---:|
+| ML-KEM-768 KeyGen | 6.06 | 6.29 | **4.87** | 1.24x |
+| ML-KEM-768 Encaps | 6.70 | 7.13 | **5.46** | 1.23x |
+| ML-KEM-768 Decaps | 7.35 | 7.71 | **6.25** | 1.18x |
+| ML-KEM-1024 KeyGen | 8.85 | 9.33 | **7.63** | 1.16x |
+| ML-KEM-1024 Encaps | 9.63 | 10.15 | **8.48** | 1.14x |
+| ML-KEM-1024 Decaps | 10.79 | 11.35 | **9.65** | 1.12x |
+| ML-DSA-44 KeyGen | 14.34 | 14.80 | **12.74** | 1.13x |
+| ML-DSA-44 Sign | 53.41 | 52.80 | **41.29** | 1.29x |
+| ML-DSA-44 Verify | 16.40 | 16.02 | **11.84** | 1.39x |
+| ML-DSA-65 KeyGen | 34.05 | 33.39 | **28.21** | 1.21x |
+| ML-DSA-65 Sign | 85.25 | 83.65 | **62.23** | 1.37x |
+| ML-DSA-65 Verify | 24.97 | 25.58 | **17.53** | 1.42x |
+| ML-DSA-87 KeyGen | 40.45 | 40.62 | **31.74** | 1.27x |
+| ML-DSA-87 Sign | 96.88 | 94.55 | **74.16** | 1.31x |
+| ML-DSA-87 Verify | 42.78 | 42.00 | **29.17** | 1.47x |
+
+The baseline Time Profiler trace showed Keccak, public matrix rejection sampling, and ML-DSA's forward and inverse NTTs among the largest named hotspots. The trace sampled the native benchmark and attributed 45 of 437 ML-KEM samples and 130 of 1,279 ML-DSA samples directly to the public rejection loops.
+
+- The single- and two-state permutations use PR #31's SHA-3 intrinsics. The three-state public permutation interleaves two states in NEON lanes with one in scalar registers. An experimental four-state version used two NEON pairs and moved ML-KEM-1024 KeyGen from 7.82 µs to 8.70 µs. The three-state candidate moved ML-KEM-768 KeyGen from 5.27 µs to 4.74 µs in that comparison.
+- ML-DSA KeyGen and Verify expand and consume one batch of matrix polynomials at a time. Signing keeps the sampled matrix for reuse across rejection attempts. The dot products retain one Montgomery reduction per output coefficient.
+- The outer 128/64/32/16 butterfly layers share one strided load/store pass in both transform directions. The inner layers retain their fused pass. The SIMD matrix samplers preserve acceptance order, and the verification path gathers signature and public-key fields and applies hints in four lanes.
+- SHAKE256 consumes whole lanes when continuing a partially filled block. ML-KEM's CBD2 converts 16 input bytes at a time while retaining secret vector labels.
+
+The alternate CleverLang compiler at `70ea26c1` was tested with explicit multiply-subtract, signed widening accumulation and typed compaction. Its native optimized build passed 1,085 ACVP assertions. ML-KEM-768 and ML-KEM-1024 KeyGen measured 5.03 µs and 7.92 µs, respectively. The checked-in artifacts use PR #31. [Alternate compiler run](bench/results/native-simd-compiler-11r.txt).
+
+The vectorized public W1 packing candidate measured 11.72, 17.59 and 29.16 µs for ML-DSA-44, -65 and -87 Verify. The change did not show a consistent win across the three levels.
 
 ## Round 1 -> Round 2 Hillclimb Progression
 
@@ -89,26 +122,26 @@ Round 2 eliminated four microarchitectural bottlenecks while preserving 0 trap s
 
 ## WebAssembly Results (`--no-maglev`, 11 rounds)
 
-Raw log: [`bench/results/wasm-r2-11r.txt`](bench/results/wasm-r2-11r.txt).
+Raw logs: [round 3](bench/results/wasm-r3-11r.txt) and [round 2](bench/results/wasm-r2-11r.txt).
 
-Both Wasm builds have **0 reachable trap checks** (`tools/wasm_traps.py`) and pass byte-for-byte ACVP verification (`tests/wasm/test_wasm.mjs`). Because `mulHiDblRound` (`vqrdmulhq_s16/s32`) lowers to Wasm SIMD128 under the LLVM route (`dist/clever_pq.llvm.wasm`, 401 KiB) while Clever's verified direct emitter (`dist/clever_pq.wasm`, 673 KiB) scalarizes modules containing `mulHiDblRound`, the LLVM Wasm build is 1.22x–2.12x faster than the direct Wasm build (disclosed honestly here). Notably, `dist/clever_pq.llvm.wasm` executes ML-KEM-768/1024 and ML-DSA-44/87 Sign faster **inside WebAssembly** than native OpenSSL 4.1.0 on the same host.
+Both round 3 modules pass all 640 official ACVP vectors (1,085 assertions) and contain zero reachable trap checks. The direct module is emitted by Clever and the LLVM module is compiled with SIMD128. ML-KEM latency increased on both Wasm builds. The direct module grew from 655 KiB to 1413 KiB.
 
-| Operation | Wasm direct (`clever_pq.wasm`) | Wasm LLVM (`clever_pq.llvm.wasm`) | direct / LLVM |
-|---|---:|---:|---:|
-| ML-KEM-768 KeyGen | 23.0 us | **14.4 us** | 1.60x |
-| ML-KEM-768 Encaps | 26.2 us | **14.6 us** | 1.80x |
-| ML-KEM-768 Decaps | 37.0 us | **17.5 us** | 2.12x |
-| ML-KEM-1024 KeyGen | 36.8 us | **22.6 us** | 1.63x |
-| ML-KEM-1024 Encaps | 42.7 us | **23.3 us** | 1.84x |
-| ML-KEM-1024 Decaps | 50.8 us | **24.8 us** | 2.05x |
-| ML-DSA-44 KeyGen | 47.0 us | **33.0 us** | 1.42x |
-| ML-DSA-44 Sign | 241.8 us | **153.2 us** | 1.58x |
-| ML-DSA-44 Verify | 48.9 us | **36.3 us** | 1.35x |
-| ML-DSA-65 KeyGen | 75.3 us | **56.0 us** | 1.35x |
-| ML-DSA-65 Sign | 562.4 us | **349.4 us** | 1.61x |
-| ML-DSA-65 Verify | 78.1 us | **64.2 us** | 1.22x |
-| ML-DSA-87 KeyGen | 119.8 us | **89.8 us** | 1.33x |
-| ML-DSA-87 Sign | 388.5 us | **252.2 us** | 1.54x |
-| ML-DSA-87 Verify | 124.6 us | **90.8 us** | 1.37x |
+| Operation | Direct R2 (µs) | Direct R3 (µs) | LLVM R2 (µs) | LLVM R3 (µs) | R3 direct / LLVM |
+|---|---:|---:|---:|---:|---:|
+| ML-KEM-768 KeyGen | 23.0 | 40.8 | 14.4 | 17.7 | 2.31x |
+| ML-KEM-768 Encaps | 26.2 | 42.2 | 14.6 | 18.1 | 2.33x |
+| ML-KEM-768 Decaps | 37.0 | 52.6 | 17.5 | 23.5 | 2.24x |
+| ML-KEM-1024 KeyGen | 36.8 | 63.8 | 22.6 | 29.3 | 2.18x |
+| ML-KEM-1024 Encaps | 42.7 | 63.4 | 23.3 | 29.5 | 2.15x |
+| ML-KEM-1024 Decaps | 50.8 | 72.3 | 24.8 | 31.1 | 2.33x |
+| ML-DSA-44 KeyGen | 47.0 | 37.3 | 33.0 | 28.1 | 1.33x |
+| ML-DSA-44 Sign | 241.8 | 196.6 | 153.2 | 127.1 | 1.55x |
+| ML-DSA-44 Verify | 48.9 | 38.5 | 36.3 | 28.5 | 1.35x |
+| ML-DSA-65 KeyGen | 75.3 | 86.9 | 56.0 | 40.6 | 2.14x |
+| ML-DSA-65 Sign | 562.4 | 466.5 | 349.4 | 299.9 | 1.56x |
+| ML-DSA-65 Verify | 78.1 | 68.4 | 64.2 | 36.7 | 1.86x |
+| ML-DSA-87 KeyGen | 119.8 | 102.4 | 89.8 | 62.0 | 1.65x |
+| ML-DSA-87 Sign | 388.5 | 335.0 | 252.2 | 198.3 | 1.69x |
+| ML-DSA-87 Verify | 124.6 | 106.9 | 90.8 | 61.9 | 1.73x |
 
-Reproduce both tables with `./bench/run.sh 11`.
+Reproduce both round 3 tables with `./bench/run.sh 11`.
