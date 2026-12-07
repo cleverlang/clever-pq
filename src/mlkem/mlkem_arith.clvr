@@ -120,7 +120,8 @@ private inline fun vCanon(a: Secret<Vec<U16, 8>>): Secret<Vec<U16, 8>> {
 // ---- NEON SIMD Forward NTT (FIPS 203 Algorithm 9) ----
 
 private inline fun mlkemFwdButterfly(x: Secret<Vec<U16, 8>>, y: Secret<Vec<U16, 8>>, k: U64): (Secret<Vec<U16, 8>>, Secret<Vec<U16, 8>>) {
-  val t = vFqMul(y, Vec<U16, 8>.splat(MLKEM_ZETA_S[k]), Vec<U16, 8>.splat(MLKEM_ZETA_S_SH[k]))
+  val index = k & 15u64
+  val t = vFqMul(y, Vec<U16, 8>.splat(MLKEM_ZETA_S[index]), Vec<U16, 8>.splat(MLKEM_ZETA_S_SH[index]))
   (x +% t, x -% t)
 }
 
@@ -253,7 +254,8 @@ fun mlkemNtt(a: &mut Array<Secret<U16>, 256>) {
 // ---- NEON SIMD Inverse NTT * 2^16 (FIPS 203 Algorithm 10, cancels 2^-16 of MontRed) ----
 
 private inline fun mlkemInvButterfly(x: Secret<Vec<U16, 8>>, y: Secret<Vec<U16, 8>>, k: U64): (Secret<Vec<U16, 8>>, Secret<Vec<U16, 8>>) {
-  (x +% y, vFqMul(y -% x, Vec<U16, 8>.splat(MLKEM_ZETA_S[k]), Vec<U16, 8>.splat(MLKEM_ZETA_S_SH[k])))
+  val index = k & 15u64
+  (x +% y, vFqMul(y -% x, Vec<U16, 8>.splat(MLKEM_ZETA_S[index]), Vec<U16, 8>.splat(MLKEM_ZETA_S_SH[index])))
 }
 
 // Reverse the strided layers, preserving the reductions and final Montgomery scale.
@@ -477,7 +479,7 @@ fun mlkemAdd(r: &mut Array<Secret<U16>, 256>, a: &Array<Secret<U16>, 256>) {
   }
 }
 
-// ---- Public matrix sampling (SampleNTT 1x, 2x, 4x) ----
+// ---- Public matrix sampling (SampleNTT 1x, 2x, 3x) ----
 
 private inline fun mlkemRejEight(t: &mut Array<U16, 384>, bytes: Vec<U8, 16>, n: U64): U64 {
   // Each input triple yields two 12-bit candidates, starting at bit 0 and bit 12.
@@ -544,6 +546,43 @@ fun mlkemSampleNtt2(
     if (n0 >= 256u64 && n1 >= 256u64) {
       p0.copyFrom(t0.sub(0u64, 256u64))
       p1.copyFrom(t1.sub(0u64, 256u64))
+      return
+    }
+  }
+}
+
+fun mlkemSampleNtt3(
+  p0: &mut Array<U16, 256>,
+  p1: &mut Array<U16, 256>,
+  p2: &mut Array<U16, 256>,
+  seed0: &Array<U8, 34>,
+  seed1: &Array<U8, 34>,
+  seed2: &Array<U8, 34>
+) {
+  var s0: Array<U64, 25> = [0u64; 25]
+  var s1: Array<U64, 25> = [0u64; 25]
+  var s2: Array<U64, 25> = [0u64; 25]
+  var b0: Array<U8, 168> = [0u8; 168]
+  var b1: Array<U8, 168> = [0u8; 168]
+  var b2: Array<U8, 168> = [0u8; 168]
+  var t0: Array<U16, 384> = [0u16; 384]
+  var t1: Array<U16, 384> = [0u16; 384]
+  var t2: Array<U16, 384> = [0u16; 384]
+  shake128Start34(s0, seed0)
+  shake128Start34(s1, seed1)
+  shake128Start34(s2, seed2)
+  var n0 = 0u64
+  var n1 = 0u64
+  var n2 = 0u64
+  for (blk in 0u64 until 0xFFFFFFFFu64) {
+    shake128Block3(s0, s1, s2, b0, b1, b2)
+    if (n0 < 256u64) { n0 = mlkemRejBlock(t0, b0, n0) }
+    if (n1 < 256u64) { n1 = mlkemRejBlock(t1, b1, n1) }
+    if (n2 < 256u64) { n2 = mlkemRejBlock(t2, b2, n2) }
+    if (n0 >= 256u64 && n1 >= 256u64 && n2 >= 256u64) {
+      p0.copyFrom(t0.sub(0u64, 256u64))
+      p1.copyFrom(t1.sub(0u64, 256u64))
+      p2.copyFrom(t2.sub(0u64, 256u64))
       return
     }
   }
