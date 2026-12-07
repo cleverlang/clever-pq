@@ -631,37 +631,6 @@ inline fun dsaDecompose65(r: Secret<U32>): (Secret<U32>, Secret<U32>) {
   (r1, r0)
 }
 
-// UseHint(h, r) for gamma2 = 95232 (m = 44), public (Verify only).
-inline fun dsaUseHint44(h: U8, r: U32): U32 {
-  val t0 = (r +% 127u32) >> 7
-  val t1 = (t0 *% 11275u32 +% 8388608u32) >> 24
-  val r1 = if (t1 >= 44u32) { 0u32 } else { t1 }
-  val a0 = r -% r1 *% 190464u32
-  val r0 = if (a0 > DSA_Q_HALF && a0 < DSA_Q) { a0 -% DSA_Q } else { a0 }
-  if (h == 0u8) {
-    r1
-  } else if (r0 != 0u32 && (r0 >> 31) == 0u32) {
-    if (r1 == 43u32) { 0u32 } else { r1 +% 1u32 }
-  } else {
-    if (r1 == 0u32) { 43u32 } else { r1 -% 1u32 }
-  }
-}
-
-// UseHint(h, r) for gamma2 = 261888 (m = 16), public (Verify only).
-inline fun dsaUseHint65(h: U8, r: U32): U32 {
-  val t0 = (r +% 127u32) >> 7
-  val r1 = ((t0 *% 1025u32 +% 2097152u32) >> 22) & 15u32
-  val a0 = r -% r1 *% 523776u32
-  val r0 = if (a0 > DSA_Q_HALF && a0 < DSA_Q) { a0 -% DSA_Q } else { a0 }
-  if (h == 0u8) {
-    r1
-  } else if (r0 != 0u32 && (r0 >> 31) == 0u32) {
-    (r1 +% 1u32) & 15u32
-  } else {
-    (r1 -% 1u32) & 15u32
-  }
-}
-
 // ---- Vectorized polynomial Decompose, HighBits, MakeHint, and Infinity-Norm (0 per-coeff barriers!) ----
 
 private inline fun vDecompose44(r: Secret<Vec<U32, 4>>): (Secret<Vec<U32, 4>>, Secret<Vec<U32, 4>>) {
@@ -682,6 +651,25 @@ private inline fun vDecompose65(r: Secret<Vec<U32, 4>>): (Secret<Vec<U32, 4>>, S
   val hm = sar(Vec<U32, 4>.splat(DSA_Q_HALF) -% a0, 31)
   val r0 = a0 -% (hm & Vec<U32, 4>.splat(DSA_Q))
   (r1, r0)
+}
+
+// UseHint on four canonical coefficients. The hint lanes are either zero or one.
+inline fun dsaUseHint44(hint: Vec<U32, 4>, r: Secret<Vec<U32, 4>>): Secret<Vec<U32, 4>> {
+  val zero = Vec<U32, 4>.splat(0u32)
+  val one = Vec<U32, 4>.splat(1u32)
+  val last = Vec<U32, 4>.splat(43u32)
+  val (hi, lo) = vDecompose44(r)
+  val up = (hi +% one) & ~hi.eq(last)
+  val down = blend(hi.eq(zero), last, hi -% one)
+  blend(hint.eq(zero), hi, blend(zero.ltS(lo), up, down))
+}
+
+inline fun dsaUseHint65(hint: Vec<U32, 4>, r: Secret<Vec<U32, 4>>): Secret<Vec<U32, 4>> {
+  val zero = Vec<U32, 4>.splat(0u32)
+  val one = Vec<U32, 4>.splat(1u32)
+  val (hi, lo) = vDecompose65(r)
+  val delta = blend(zero.ltS(lo), one, zero -% one) & ~hint.eq(zero)
+  (hi +% delta) & Vec<U32, 4>.splat(15u32)
 }
 
 fun dsaHighBits44Poly(w1: &mut Array<Secret<U32>, 256>, w: &Array<Secret<U32>, 256>) {

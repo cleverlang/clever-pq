@@ -551,17 +551,29 @@ fun mlkemSampleNtt2(
 
 // ---- Secret CBD2 sampling (1x and 2x) ----
 
+private inline fun vCbd2(nibbles: Secret<Vec<U8, 16>>): (Secret<Vec<U16, 8>>, Secret<Vec<U16, 8>>) {
+  val mask = Vec<U8, 16>.splat(3u8)
+  val diff = (nibbles & mask) -% ((nibbles >> 2) & mask)
+  // Each difference lies in [-2, 2]. Use its high bit to extend it to U16.
+  val high = diff.ltS(Vec<U8, 16>.splat(0u8))
+  val lo = shuffle2(diff, high, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23)
+  val hi = shuffle2(diff, high, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31)
+  (vCanon(Vec<U16, 8>.from(lo)), vCanon(Vec<U16, 8>.from(hi)))
+}
+
 fun mlkemCbd2(p: &mut Array<Secret<U16>, 256>, buf: &Array<Secret<U8>, 128>) {
-  for (i in 0u64 until 32u64) {
-    val t = buf.loadLe32(4u64 * i)
-    val d = (t & 0x55555555u32) +% ((t >> 1) & 0x55555555u32)
-    for (j in 0u64 until 8u64) {
-      val sh1 = (4u64 * j).truncU32()
-      val sh2 = (4u64 * j + 2u64).truncU32()
-      val x = ((d >> sh1) & 3u32).truncU16()
-      val y = ((d >> sh2) & 3u32).truncU16()
-      p[8u64 * i + j] = mlkemCsub(x +% MLKEM_Q -% y)
-    }
+  val mask = Vec<U8, 16>.splat(0x55u8)
+  for (i in 0u64 until 8u64) {
+    val bytes = Vec<U8, 16>.load(buf, 16u64 * i)
+    val counts = (bytes & mask) +% ((bytes >> 1) & mask)
+    val hi = counts >> 4
+    val (a, b) = vCbd2(shuffle2(counts, hi, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23))
+    val (c, d) = vCbd2(shuffle2(counts, hi, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31))
+    val off = 32u64 * i
+    a.store(p, off)
+    b.store(p, off + 8u64)
+    c.store(p, off + 16u64)
+    d.store(p, off + 24u64)
   }
 }
 

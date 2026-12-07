@@ -362,8 +362,15 @@ fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 24
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)
       dsaInvNttMont(az.sub(off, 256u64))
-      for (c in 0u64 until 256u64) {
-        w1[c] = dsaUseHint44(h[256u64 * i + c], declassify(az[off + c]))
+      for (group in 0u64 until 64u64) {
+        val c = 4u64 * group
+        val hintOff = 256u64 * i + c
+        val hint = Vec<U32, 4>(
+          h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+          h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+        )
+        val w = dsaUseHint44(hint, Vec<U32, 4>.load(az, off + c))
+        declassify(w).store(w1, c)
       }
       dsaPackW1_6Public(w1Packed.sub(192u64 * i, 192u64), w1)
     }
@@ -699,8 +706,15 @@ fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 33
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)
       dsaInvNttMont(az.sub(off, 256u64))
-      for (c in 0u64 until 256u64) {
-        w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[off + c]))
+      for (group in 0u64 until 64u64) {
+        val c = 4u64 * group
+        val hintOff = 256u64 * i + c
+        val hint = Vec<U32, 4>(
+          h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+          h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+        )
+        val w = dsaUseHint65(hint, Vec<U32, 4>.load(az, off + c))
+        declassify(w).store(w1, c)
       }
       dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
     }
@@ -1039,8 +1053,15 @@ fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 46
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)
       dsaInvNttMont(az.sub(off, 256u64))
-      for (c in 0u64 until 256u64) {
-        w1[c] = dsaUseHint65(h[256u64 * i + c], declassify(az[off + c]))
+      for (group in 0u64 until 64u64) {
+        val c = 4u64 * group
+        val hintOff = 256u64 * i + c
+        val hint = Vec<U32, 4>(
+          h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+          h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+        )
+        val w = dsaUseHint65(hint, Vec<U32, 4>.load(az, off + c))
+        declassify(w).store(w1, c)
       }
       dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
     }
