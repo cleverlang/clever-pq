@@ -345,7 +345,6 @@ fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 24
   dsaNtt(cHat)
 
   var az: Array<Secret<U32>, 512> = [0u32; 512]
-  var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
@@ -356,8 +355,7 @@ fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 24
     for (lane in 0u64 until 2u64) {
       val i = 2u64 * pair + lane
       val off = 256u64 * lane
-      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaUnpackT1Shift13(t1, pk.sub(32u64 + 320u64 * i, 320u64))
       dsaNtt(t1)
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)
@@ -689,7 +687,6 @@ fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 33
   dsaNtt(cHat)
 
   var az: Array<Secret<U32>, 512> = [0u32; 512]
-  var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
@@ -700,8 +697,7 @@ fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 33
     for (lane in 0u64 until 2u64) {
       val i = 2u64 * pair + lane
       val off = 256u64 * lane
-      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaUnpackT1Shift13(t1, pk.sub(32u64 + 320u64 * i, 320u64))
       dsaNtt(t1)
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)
@@ -1036,7 +1032,6 @@ fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 46
   dsaNtt(cHat)
 
   var az: Array<Secret<U32>, 512> = [0u32; 512]
-  var t1Pub: Array<U32, 256> = [0u32; 256]
   var t1: Array<Secret<U32>, 256> = [0u32; 256]
   var ct1: Array<Secret<U32>, 256> = [0u32; 256]
   var w1: Array<U32, 256> = [0u32; 256]
@@ -1047,8 +1042,7 @@ fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 46
     for (lane in 0u64 until 2u64) {
       val i = 2u64 * pair + lane
       val off = 256u64 * lane
-      dsaUnpackT1Shift13(t1Pub, pk.sub(32u64 + 320u64 * i, 320u64))
-      for (c in 0u64 until 256u64) { t1[c] = t1Pub[c] }
+      dsaUnpackT1Shift13(t1, pk.sub(32u64 + 320u64 * i, 320u64))
       dsaNtt(t1)
       dsaPointwiseMont(ct1, cHat, t1)
       dsaPolySubInPlace(az.sub(off, 256u64), ct1)

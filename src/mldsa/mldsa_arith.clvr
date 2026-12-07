@@ -1073,18 +1073,19 @@ fun dsaPackT1(out: &mut Array<U8, 320>, p: &Array<U32, 256>) {
   }
 }
 
-fun dsaUnpackT1Shift13(p: &mut Array<U32, 256>, b: &Array<U8, 320>) {
-  for (i in 0u64 until 64u64) {
-    val o = 5u64 * i
-    val b0 = b[o].toU32()
-    val b1 = b[o + 1u64].toU32()
-    val b2 = b[o + 2u64].toU32()
-    val b3 = b[o + 3u64].toU32()
-    val b4 = b[o + 4u64].toU32()
-    p[4u64 * i] = ((b0 | (b1 << 8)) & 0x3FFu32) << 13
-    p[4u64 * i + 1u64] = (((b1 >> 2) | (b2 << 6)) & 0x3FFu32) << 13
-    p[4u64 * i + 2u64] = (((b2 >> 4) | (b3 << 4)) & 0x3FFu32) << 13
-    p[4u64 * i + 3u64] = (((b3 >> 6) | (b4 << 2)) & 0x3FFu32) << 13
+private inline fun vDsaUnpackT1Shift13(bytes: Vec<U8, 16>): Vec<U32, 4> {
+  val zero = Vec<U8, 16>.splat(0u8)
+  val words = Vec<U32, 4>.from(shuffle2(bytes, zero, 0, 1, 16, 16, 1, 2, 16, 16, 2, 3, 16, 16, 3, 4, 16, 16))
+  val shift = Vec<U32, 4>(8192u32, 2048u32, 512u32, 128u32)
+  (words *% shift) & Vec<U32, 4>.splat(0x7FE000u32)
+}
+
+fun dsaUnpackT1Shift13(p: &mut Array<Secret<U32>, 256>, b: &Array<U8, 320>) {
+  for (i in 0u64 until 61u64) {
+    vDsaUnpackT1Shift13(Vec<U8, 16>.load(b, 5u64 * i)).store(p, 4u64 * i)
+  }
+  for (i in 61u64 until 64u64) {
+    vDsaUnpackT1Shift13(Vec<U8, 16>.loadPartial(b, 5u64 * i, 5u64)).store(p, 4u64 * i)
   }
 }
 
@@ -1212,21 +1213,25 @@ fun dsaPackZ17(out: &mut Array<Secret<U8>, 576>, p: &Array<Secret<U32>, 256>) {
   }
 }
 
+private inline fun vDsaDecodeZ(encoded: Secret<Vec<U32, 4>>, gamma1: U32): Secret<Vec<U32, 4>> {
+  val centered = Vec<U32, 4>.splat(gamma1) -% encoded
+  centered +% (Vec<U32, 4>.splat(DSA_Q) & sar(centered, 31))
+}
+
+private inline fun vDsaUnpackZ17(bytes: Secret<Vec<U8, 16>>): Secret<Vec<U32, 4>> {
+  val zero = Vec<U8, 16>.splat(0u8)
+  val words = Vec<U32, 4>.from(shuffle2(bytes, zero, 0, 1, 2, 16, 2, 3, 4, 16, 4, 5, 6, 16, 6, 7, 8, 16))
+  val shift = Vec<U32, 4>(64u32, 16u32, 4u32, 1u32)
+  val encoded = (words *% shift >> 6) & Vec<U32, 4>.splat(0x3FFFFu32)
+  vDsaDecodeZ(encoded, 131072u32)
+}
+
 fun dsaUnpackZ17(p: &mut Array<Secret<U32>, 256>, b: &Array<Secret<U8>, 576>) {
-  for (i in 0u64 until 64u64) {
-    val o = 9u64 * i
-    val b0 = b[o].toU32(); val b1 = b[o + 1u64].toU32(); val b2 = b[o + 2u64].toU32()
-    val b3 = b[o + 3u64].toU32(); val b4 = b[o + 4u64].toU32(); val b5 = b[o + 5u64].toU32()
-    val b6 = b[o + 6u64].toU32(); val b7 = b[o + 7u64].toU32(); val b8 = b[o + 8u64].toU32()
-    val u0 = (b0 | (b1 << 8) | (b2 << 16)) & 0x3FFFFu32
-    val u1 = ((b2 >> 2) | (b3 << 6) | (b4 << 14)) & 0x3FFFFu32
-    val u2 = ((b4 >> 4) | (b5 << 4) | (b6 << 12)) & 0x3FFFFu32
-    val u3 = ((b6 >> 6) | (b7 << 2) | (b8 << 10)) & 0x3FFFFu32
-    p[4u64 * i] = dsaCsub(131072u32 +% DSA_Q -% u0)
-    p[4u64 * i + 1u64] = dsaCsub(131072u32 +% DSA_Q -% u1)
-    p[4u64 * i + 2u64] = dsaCsub(131072u32 +% DSA_Q -% u2)
-    p[4u64 * i + 3u64] = dsaCsub(131072u32 +% DSA_Q -% u3)
+  for (i in 0u64 until 63u64) {
+    vDsaUnpackZ17(Vec<U8, 16>.load(b, 9u64 * i)).store(p, 4u64 * i)
   }
+  val tail = Vec<U8, 16>.load(b, 560u64).shuffle(7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0, 0, 0, 0, 0)
+  vDsaUnpackZ17(tail).store(p, 252u64)
 }
 
 fun dsaPackZ19(out: &mut Array<Secret<U8>, 640>, p: &Array<Secret<U32>, 256>) {
@@ -1242,16 +1247,20 @@ fun dsaPackZ19(out: &mut Array<Secret<U8>, 640>, p: &Array<Secret<U32>, 256>) {
   }
 }
 
+private inline fun vDsaUnpackZ19(bytes: Secret<Vec<U8, 16>>): Secret<Vec<U32, 4>> {
+  val zero = Vec<U8, 16>.splat(0u8)
+  val words = Vec<U32, 4>.from(shuffle2(bytes, zero, 0, 1, 2, 16, 2, 3, 4, 16, 5, 6, 7, 16, 7, 8, 9, 16))
+  val odd = Vec<U32, 4>(0u32, 0xFFFFFFFFu32, 0u32, 0xFFFFFFFFu32)
+  val encoded = blend(odd, words >> 4, words) & Vec<U32, 4>.splat(0xFFFFFu32)
+  vDsaDecodeZ(encoded, 524288u32)
+}
+
 fun dsaUnpackZ19(p: &mut Array<Secret<U32>, 256>, b: &Array<Secret<U8>, 640>) {
-  for (i in 0u64 until 128u64) {
-    val o = 5u64 * i
-    val b0 = b[o].toU32(); val b1 = b[o + 1u64].toU32(); val b2 = b[o + 2u64].toU32()
-    val b3 = b[o + 3u64].toU32(); val b4 = b[o + 4u64].toU32()
-    val u0 = (b0 | (b1 << 8) | (b2 << 16)) & 0xFFFFFu32
-    val u1 = ((b2 >> 4) | (b3 << 4) | (b4 << 12)) & 0xFFFFFu32
-    p[2u64 * i] = dsaCsub(524288u32 +% DSA_Q -% u0)
-    p[2u64 * i + 1u64] = dsaCsub(524288u32 +% DSA_Q -% u1)
+  for (i in 0u64 until 63u64) {
+    vDsaUnpackZ19(Vec<U8, 16>.load(b, 10u64 * i)).store(p, 4u64 * i)
   }
+  val tail = Vec<U8, 16>.load(b, 624u64).shuffle(6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0, 0, 0, 0)
+  vDsaUnpackZ19(tail).store(p, 252u64)
 }
 
 // ExpandMask (2x batched SHAKE256 for gamma1 = 2^17 and 2^19)
