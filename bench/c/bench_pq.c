@@ -1,6 +1,6 @@
 /*
  * bench_pq.c — Head-to-head single-thread benchmark (-O3 -mcpu=native):
- *   Clever (clever-pq) vs OpenSSL 4.1.0 vs liboqs 0.16.0
+ *   Clever (clever-pq) vs OpenSSL 4.1 vs liboqs 0.16.0
  *   vs RustCrypto (ml-kem 0.3.4 / ml-dsa 0.1.2) vs Cryspen libcrux-ml-kem 0.0.11.
  *
  * Fairness guarantees:
@@ -27,6 +27,9 @@
 #include <oqs/oqs.h>
 
 #include "clever_pq.h"
+#ifdef PQ_BENCH_BASELINE
+#include "clever_pq_baseline.h"
+#endif
 #include "rust_pq.h"
 
 static inline uint64_t now_ns(void) {
@@ -71,6 +74,11 @@ static void run_bench_row(const char *op, Impl *impls, int n_impls, int iters, i
       times[k][r] = impls[k].fn(impls[k].ctx, iters);
     }
   }
+#ifdef PQ_BENCH_BASELINE
+  double ratios[MAX_ROUNDS];
+  for (int r = 0; r < rounds; r++) ratios[r] = times[1][r] / times[0][r];
+  double paired = median(ratios, rounds);
+#endif
   double meds[6];
   for (int k = 0; k < n_impls; k++) meds[k] = median(times[k], rounds);
   printf("%-22s", op);
@@ -78,6 +86,9 @@ static void run_bench_row(const char *op, Impl *impls, int n_impls, int iters, i
     if (k == 0) printf(" | %8.2f us", meds[k]);
     else printf(" | %8.2f us (%5.2fx)", meds[k], meds[k] / meds[0]);
   }
+#ifdef PQ_BENCH_BASELINE
+  printf(" | paired baseline/candidate %.4fx", paired);
+#endif
   printf("\n");
   fflush(stdout);
 }
@@ -113,19 +124,34 @@ typedef struct {
   EVP_PKEY *ossl_dk;
 } KemCtx;
 
-static double kem_keygen_clever(void *v, int iters) {
-  KemCtx *c = v;
-  uint8_t ek[1568], dk[3168];
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    c->d[0] = (uint8_t)i;
-    if (c->is1024) pq_mlkem1024_keygen_internal(ek, dk, c->d, c->z);
-    else pq_mlkem768_keygen_internal(ek, dk, c->d, c->z);
-  }
-  uint64_t dt = now_ns() - t0;
-  c->ss[0] ^= ek[0] ^ dk[0];
-  return (double)dt / (double)iters / 1000.0;
-}
+typedef struct {
+  int level;
+  uint8_t seed[32];
+  uint8_t pk[2592], sk[4896];
+  uint8_t msgs[N_MSGS][64];
+  uint8_t sigs[N_MSGS][4627];
+  uint8_t zero_rnd[32];
+  EVP_PKEY *ossl_pk;
+  EVP_PKEY *ossl_sk;
+  uint8_t sink;
+} DsaCtx;
+
+#define BENCH_CALLBACK(name) name##_clever
+#define BENCH_EXPORT(name) name
+#include "clever_ops.inc"
+#undef BENCH_CALLBACK
+#undef BENCH_EXPORT
+
+#ifdef PQ_BENCH_BASELINE
+#define BENCH_CALLBACK(name) name##_baseline
+#define BENCH_EXPORT(name) baseline_##name
+#include "clever_ops.inc"
+#undef BENCH_CALLBACK
+#undef BENCH_EXPORT
+#define BENCH_BASELINE(name) {"Baseline", name##_baseline, &c},
+#else
+#define BENCH_BASELINE(name)
+#endif
 
 static double kem_keygen_ossl(void *v, int iters) {
   KemCtx *c = v;
@@ -178,20 +204,6 @@ static double kem_keygen_libcrux(void *v, int iters) {
   }
   uint64_t dt = now_ns() - t0;
   c->ss[0] ^= ek[0] ^ dk[0];
-  return (double)dt / (double)iters / 1000.0;
-}
-
-static double kem_encaps_clever(void *v, int iters) {
-  KemCtx *c = v;
-  uint8_t ct[1568], ss[32];
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    c->m[0] = (uint8_t)i;
-    if (c->is1024) pq_mlkem1024_encaps_internal(ct, ss, c->ek, c->m);
-    else pq_mlkem768_encaps_internal(ct, ss, c->ek, c->m);
-  }
-  uint64_t dt = now_ns() - t0;
-  c->ss[0] ^= ct[0] ^ ss[0];
   return (double)dt / (double)iters / 1000.0;
 }
 
@@ -252,19 +264,6 @@ static double kem_encaps_libcrux(void *v, int iters) {
   }
   uint64_t dt = now_ns() - t0;
   c->ss[0] ^= ct[0] ^ ss[0];
-  return (double)dt / (double)iters / 1000.0;
-}
-
-static double kem_decaps_clever(void *v, int iters) {
-  KemCtx *c = v;
-  uint8_t ss[32];
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    if (c->is1024) pq_mlkem1024_decaps(ss, c->dk, c->ct);
-    else pq_mlkem768_decaps(ss, c->dk, c->ct);
-  }
-  uint64_t dt = now_ns() - t0;
-  c->ss[0] ^= ss[0];
   return (double)dt / (double)iters / 1000.0;
 }
 
@@ -401,22 +400,25 @@ static void bench_mlkem(int is1024, int iters, int rounds) {
   }
   EVP_PKEY_CTX_free(dctx);
 
-  Impl kg[5] = {
+  Impl kg[] = {
     {"Clever", kem_keygen_clever, &c},
+    BENCH_BASELINE(kem_keygen)
     {"OpenSSL", kem_keygen_ossl, &c},
     {"liboqs", kem_keygen_oqs, &c},
     {"RustCrypto", kem_keygen_rustcrypto, &c},
     {"libcrux", kem_keygen_libcrux, &c},
   };
-  Impl en[5] = {
+  Impl en[] = {
     {"Clever", kem_encaps_clever, &c},
+    BENCH_BASELINE(kem_encaps)
     {"OpenSSL", kem_encaps_ossl, &c},
     {"liboqs", kem_encaps_oqs, &c},
     {"RustCrypto", kem_encaps_rustcrypto, &c},
     {"libcrux", kem_encaps_libcrux, &c},
   };
-  Impl de[5] = {
+  Impl de[] = {
     {"Clever", kem_decaps_clever, &c},
+    BENCH_BASELINE(kem_decaps)
     {"OpenSSL", kem_decaps_ossl, &c},
     {"liboqs", kem_decaps_oqs, &c},
     {"RustCrypto", kem_decaps_rustcrypto, &c},
@@ -424,44 +426,17 @@ static void bench_mlkem(int is1024, int iters, int rounds) {
   };
   char lbl[64];
   snprintf(lbl, sizeof lbl, "%s KeyGen", alg);
-  run_bench_row(lbl, kg, 5, iters, rounds);
+  run_bench_row(lbl, kg, sizeof kg / sizeof kg[0], iters, rounds);
   snprintf(lbl, sizeof lbl, "%s Encaps", alg);
-  run_bench_row(lbl, en, 5, iters, rounds);
+  run_bench_row(lbl, en, sizeof en / sizeof en[0], iters, rounds);
   snprintf(lbl, sizeof lbl, "%s Decaps", alg);
-  run_bench_row(lbl, de, 5, iters, rounds);
+  run_bench_row(lbl, de, sizeof de / sizeof de[0], iters, rounds);
 
   EVP_PKEY_free(c.ossl_ek);
   EVP_PKEY_free(c.ossl_dk);
 }
 
 /* ---------------- ML-DSA benchmark contexts ---------------- */
-
-typedef struct {
-  int level;
-  uint8_t seed[32];
-  uint8_t pk[2592], sk[4896];
-  uint8_t msgs[N_MSGS][64];
-  uint8_t sigs[N_MSGS][4627];
-  uint8_t zero_rnd[32];
-  EVP_PKEY *ossl_pk;
-  EVP_PKEY *ossl_sk;
-  uint8_t sink;
-} DsaCtx;
-
-static double dsa_keygen_clever(void *v, int iters) {
-  DsaCtx *c = v;
-  uint8_t pk[2592], sk[4896];
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    c->seed[0] = (uint8_t)i;
-    if (c->level == 44) pq_mldsa44_keygen_internal(pk, sk, c->seed);
-    else if (c->level == 65) pq_mldsa65_keygen_internal(pk, sk, c->seed);
-    else pq_mldsa87_keygen_internal(pk, sk, c->seed);
-  }
-  uint64_t dt = now_ns() - t0;
-  c->sink ^= pk[0] ^ sk[0];
-  return (double)dt / (double)iters / 1000.0;
-}
 
 static double dsa_keygen_ossl(void *v, int iters) {
   DsaCtx *c = v;
@@ -503,21 +478,6 @@ static double dsa_keygen_rustcrypto(void *v, int iters) {
   }
   uint64_t dt = now_ns() - t0;
   c->sink ^= pk[0] ^ sk[0];
-  return (double)dt / (double)iters / 1000.0;
-}
-
-static double dsa_sign_clever(void *v, int iters) {
-  DsaCtx *c = v;
-  uint8_t sig[4627];
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    const uint8_t *m = c->msgs[i % N_MSGS];
-    if (c->level == 44) pq_mldsa44_sign(sig, c->sk, m, 64, NULL, 0, c->zero_rnd);
-    else if (c->level == 65) pq_mldsa65_sign(sig, c->sk, m, 64, NULL, 0, c->zero_rnd);
-    else pq_mldsa87_sign(sig, c->sk, m, 64, NULL, 0, c->zero_rnd);
-  }
-  uint64_t dt = now_ns() - t0;
-  c->sink ^= sig[0];
   return (double)dt / (double)iters / 1000.0;
 }
 
@@ -575,23 +535,6 @@ static double dsa_sign_rustcrypto(void *v, int iters) {
   }
   uint64_t dt = now_ns() - t0;
   c->sink ^= sig[0];
-  return (double)dt / (double)iters / 1000.0;
-}
-
-static double dsa_verify_clever(void *v, int iters) {
-  DsaCtx *c = v;
-  int acc = 0;
-  uint64_t t0 = now_ns();
-  for (int i = 0; i < iters; i++) {
-    int j = i % N_MSGS;
-    bool ok;
-    if (c->level == 44) ok = pq_mldsa44_verify(c->pk, c->msgs[j], 64, NULL, 0, c->sigs[j]);
-    else if (c->level == 65) ok = pq_mldsa65_verify(c->pk, c->msgs[j], 64, NULL, 0, c->sigs[j]);
-    else ok = pq_mldsa87_verify(c->pk, c->msgs[j], 64, NULL, 0, c->sigs[j]);
-    acc += ok;
-  }
-  uint64_t dt = now_ns() - t0;
-  if (acc != iters) abort();
   return (double)dt / (double)iters / 1000.0;
 }
 
@@ -706,34 +649,47 @@ static void bench_mldsa(int level, int iters, int rounds) {
   EVP_PKEY_CTX_free(sctx);
   EVP_SIGNATURE_free(sigalg);
 
-  Impl kg[4] = {
+  Impl kg[] = {
     {"Clever", dsa_keygen_clever, &c},
+    BENCH_BASELINE(dsa_keygen)
     {"OpenSSL", dsa_keygen_ossl, &c},
     {"liboqs", dsa_keygen_oqs, &c},
     {"RustCrypto", dsa_keygen_rustcrypto, &c},
   };
-  Impl sg[4] = {
+  Impl sg[] = {
     {"Clever", dsa_sign_clever, &c},
+    BENCH_BASELINE(dsa_sign)
     {"OpenSSL", dsa_sign_ossl, &c},
     {"liboqs", dsa_sign_oqs, &c},
     {"RustCrypto", dsa_sign_rustcrypto, &c},
   };
-  Impl vf[4] = {
+  Impl vf[] = {
     {"Clever", dsa_verify_clever, &c},
+    BENCH_BASELINE(dsa_verify)
     {"OpenSSL", dsa_verify_ossl, &c},
     {"liboqs", dsa_verify_oqs, &c},
     {"RustCrypto", dsa_verify_rustcrypto, &c},
   };
   char lbl[64];
   snprintf(lbl, sizeof lbl, "%s KeyGen", alg);
-  run_bench_row(lbl, kg, 4, iters, rounds);
+  run_bench_row(lbl, kg, sizeof kg / sizeof kg[0], iters, rounds);
   snprintf(lbl, sizeof lbl, "%s Sign", alg);
-  run_bench_row(lbl, sg, 4, iters, rounds);
+  run_bench_row(lbl, sg, sizeof sg / sizeof sg[0], iters, rounds);
   snprintf(lbl, sizeof lbl, "%s Verify", alg);
-  run_bench_row(lbl, vf, 4, iters, rounds);
+  run_bench_row(lbl, vf, sizeof vf / sizeof vf[0], iters, rounds);
 
   EVP_PKEY_free(c.ossl_pk);
   EVP_PKEY_free(c.ossl_sk);
+}
+
+static void print_columns(const char *rustcrypto, bool kem) {
+  printf("%-22s | %-11s", "Operation", "Clever");
+#ifdef PQ_BENCH_BASELINE
+  printf(" | %-20s", "Baseline");
+#endif
+  printf(" | %-20s | %-20s | %-20s", OpenSSL_version(OPENSSL_VERSION), "liboqs 0.16.0", rustcrypto);
+  if (kem) printf(" | %-20s", "libcrux 0.0.11");
+  putchar('\n');
 }
 
 int main(int argc, char **argv) {
@@ -741,17 +697,13 @@ int main(int argc, char **argv) {
   if (rounds < 1) rounds = 1;
   if (rounds > MAX_ROUNDS) rounds = MAX_ROUNDS;
 
-  printf("ML-KEM (ratio > 1.00x = Clever faster) [%d rounds]:\n", rounds);
-  printf("%-22s | %-11s | %-20s | %-20s | %-20s | %-20s\n",
-         "Operation", "Clever", "OpenSSL 4.1.0", "liboqs 0.16.0", "RustCrypto 0.3.4", "libcrux 0.0.11");
-  printf("-----------------------+-------------+----------------------+----------------------+----------------------+---------------------\n");
+  printf("ML-KEM (ratio > 1.00x = Clever faster) [%d rounds]\n", rounds);
+  print_columns("RustCrypto 0.3.4", true);
   bench_mlkem(0, 400, rounds);
   bench_mlkem(1, 300, rounds);
 
-  printf("\nML-DSA (ratio > 1.00x = Clever faster; 64-msg deterministic batch, byte-identical across all 4) [%d rounds]:\n", rounds);
-  printf("%-22s | %-11s | %-20s | %-20s | %-20s\n",
-         "Operation", "Clever", "OpenSSL 4.1.0", "liboqs 0.16.0", "RustCrypto 0.1.2");
-  printf("-----------------------+-------------+----------------------+----------------------+---------------------\n");
+  printf("\nML-DSA (ratio > 1.00x = Clever faster, 64 deterministic messages) [%d rounds]\n", rounds);
+  print_columns("RustCrypto 0.1.2", false);
   bench_mldsa(44, 128, rounds);
   bench_mldsa(65, 128, rounds);
   bench_mldsa(87, 128, rounds);

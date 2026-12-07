@@ -2,7 +2,41 @@
 
 Single-threaded latency benchmarks of **clever-pq** (NIST FIPS 203 ML-KEM-768/1024 and NIST FIPS 204 ML-DSA-44/65/87) against **OpenSSL 4.1.0**, **liboqs 0.16.0**, **RustCrypto (`ml-kem 0.3.4`, `ml-dsa 0.1.2`)**, and **Cryspen `libcrux-ml-kem 0.0.11`**, plus **WebAssembly** (`clever wasm --direct` vs LLVM SIMD128).
 
-## Hardware & Build Environment
+## Zen 5 and M5 Max (15 paired rounds)
+
+Zen 5 latencies improved **1.35–2.28×** by the median of the paired ratios. Clever had the lowest median for **13 of 15 operations** against the tested libraries. Liboqs led ML-KEM-768 KeyGen (5.93 vs 6.06 µs) and Encaps (6.53 vs 6.58 µs). The M5 Max retained **51 of 51 head-to-head wins** on both runs. Its ML-DSA-87 Verify paired latency rose 3.5% in the first run and 0.2% in the repeat. The largest paired slowdown in the repeat was 0.24%.
+
+The table gives the median latency for each build on the first run. The raw logs also report the median of the per-round baseline-to-candidate ratios. [Zen 5 raw log](bench/results/native-zen5-15r.txt), [M5 Max raw log](bench/results/native-m5-15r.txt), [M5 Max repeat](bench/results/native-m5-repeat-15r.txt).
+
+| Operation | Zen 5 baseline → candidate (µs) | M5 Max baseline → candidate (µs) |
+|---|---:|---:|
+| ML-KEM-768 KeyGen | 8.23 → **6.06** | 4.94 → **4.87** |
+| ML-KEM-768 Encaps | 8.91 → **6.58** | 5.71 → **5.36** |
+| ML-KEM-768 Decaps | 9.75 → **7.06** | 6.36 → **6.22** |
+| ML-KEM-1024 KeyGen | 13.06 → **7.80** | 7.89 → **7.72** |
+| ML-KEM-1024 Encaps | 14.16 → **8.74** | 8.60 → **8.57** |
+| ML-KEM-1024 Decaps | 15.41 → **9.44** | 9.62 → **9.51** |
+| ML-DSA-44 KeyGen | 22.78 → **10.86** | 12.82 → **11.27** |
+| ML-DSA-44 Sign | 81.90 → **39.21** | 41.49 → **41.73** |
+| ML-DSA-44 Verify | 23.07 → **12.27** | 11.77 → **11.82** |
+| ML-DSA-65 KeyGen | 45.69 → **20.06** | 29.38 → **18.45** |
+| ML-DSA-65 Sign | 124.48 → **62.58** | 63.41 → **62.89** |
+| ML-DSA-65 Verify | 31.26 → **19.30** | 17.78 → **17.80** |
+| ML-DSA-87 KeyGen | 52.87 → **28.72** | 32.66 → **29.33** |
+| ML-DSA-87 Sign | 132.65 → **65.77** | 79.38 → **78.52** |
+| ML-DSA-87 Verify | 51.35 → **29.47** | 30.76 → **30.82** |
+
+### Build and verification
+
+- AMD EPYC 9B45, Clang 23.1.5, `-O3 -march=native`, pinned to logical CPU 3. The baseline was rebuilt from `2c87cbe` using the same CleverLang compiler (`86576ef0`). OpenSSL 4.1.1 came from the host, liboqs 0.16.0 was built with its x86-64 dispatch enabled, and the Rust competitors used `-C target-cpu=native`.
+- Apple M5 Max, Apple Clang 21, `-O3 -mcpu=native`. The baseline was the C artifact from `2c87cbe`. The candidate used the narrow matrix, NTT, multiply and mask kernels on this host, with vectorized ExpandS rejection. The competitors match the baseline run below.
+- The C distribution chooses its wide profile at compile time when the required AVX-512 features are enabled. The alternate profile uses the tuned Arm paths. Native Zen 5 passed all 640 ACVP vectors with and without `CLEVER_NO_HW`. Native M5 Max, ASan/UBSan, direct Wasm, and LLVM SIMD128 each passed all 1,085 assertions. The full verification gate confirmed all 31 strict no-abort obligations, zero trap sites and a clean `Secret` audit.
+- Zen 5 disassembly confirmed spill-free Keccak round loops using `vpternlogq` and `vprolq`. The Arm x4 permutation lowered to two SHA-3 vector loops. The standalone permutation had no round spills, and Apple Clang emitted a few vector spills when inlining it into the eta sampler.
+- Run the native comparison with `bench/pair.sh BASELINE_DIST CANDIDATE_DIST 15` after building the Rust competitors. Set `OSSL_PREFIX`, `OQS_PREFIX`, `RUST_PQ_LIB`, and `BENCH_CPU` for the host as needed.
+
+## Apple M5 Max baseline at `2c87cbe`
+
+### Hardware & Build Environment
 
 - **CPU**: Apple M5 Max (arm64, ARMv8.2-A + NEON + SHA3)
 - **OS**: macOS (Darwin 27.3.0)
