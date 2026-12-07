@@ -464,20 +464,30 @@ fun mlkemAdd(r: &mut Array<Secret<U16>, 256>, a: &Array<Secret<U16>, 256>) {
 
 // ---- Public matrix sampling (SampleNTT 1x, 2x, 4x) ----
 
-private fun mlkemRejBlock(t: &mut Array<U16, 384>, buf: &Array<U8, 168>, n0: U64): U64 {
-  var n = n0
-  for (i in 0u64 until 56u64) {
-    val b0 = buf[3u64 * i].toU16()
-    val b1 = buf[3u64 * i + 1u64].toU16()
-    val b2 = buf[3u64 * i + 2u64].toU16()
-    val d1 = b0 | ((b1 & 15u16) << 8)
-    val d2 = (b1 >> 4) | (b2 << 4)
-    if (n < 384u64) { t[n] = d1 }
-    n = n +% (d1 < MLKEM_Q).toU64()
-    if (n < 384u64) { t[n] = d2 }
-    n = n +% (d2 < MLKEM_Q).toU64()
+private inline fun mlkemRejEight(t: &mut Array<U16, 384>, bytes: Vec<U8, 16>, n: U64): U64 {
+  // Each input triple yields two 12-bit candidates, starting at bit 0 and bit 12.
+  val pairs = bytes.shuffle(0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11)
+  val words = Vec<U16, 8>.from(pairs)
+  val odd = Vec<U16, 8>(0u16, 0xFFFFu16, 0u16, 0xFFFFu16, 0u16, 0xFFFFu16, 0u16, 0xFFFFu16)
+  val candidates = blend(odd, words >> 4, words) & Vec<U16, 8>.splat(0x0FFFu16)
+  val accepted = candidates.lt(Vec<U16, 8>.splat(MLKEM_Q))
+  val mask = maskBits(Vec<U8, 16>.from(accepted))
+  val (packed, count) = compressLanes(Vec<U8, 16>.from(candidates), mask)
+  // At most 112 candidates are appended to an initial count below 256.
+  if (n <= 376u64) {
+    Vec<U16, 8>.from(packed).store(t, n)
+    return n + (count >> 1)
   }
   n
+}
+
+private fun mlkemRejBlock(t: &mut Array<U16, 384>, buf: &Array<U8, 168>, n0: U64): U64 {
+  var n = n0
+  for (i in 0u64 until 13u64) {
+    n = mlkemRejEight(t, Vec<U8, 16>.load(buf, 12u64 * i), n)
+  }
+  val tail = Vec<U8, 16>.load(buf, 152u64).shuffle(4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0, 0)
+  mlkemRejEight(t, tail, n)
 }
 
 fun mlkemSampleNtt(p: &mut Array<U16, 256>, seed: &Array<U8, 34>) {

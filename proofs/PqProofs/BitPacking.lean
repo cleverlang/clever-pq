@@ -21,6 +21,18 @@ namespace PqProofs.BitPacking
 
 set_option linter.unusedVariables false
 
+/-! ### Little-endian SIMD rejection-sampler gathers -/
+
+theorem mlkemRejectionVectorStoreBound (n0 i accepted : Nat)
+    (h0 : n0 < 256) (hi : i < 14) (ha : accepted ≤ 8 * i) :
+    n0 + accepted + 8 ≤ 384 := by
+  omega
+
+theorem mldsaRejectionVectorStoreBound (n0 i accepted : Nat)
+    (h0 : n0 < 256) (hi : i < 14) (ha : accepted ≤ 4 * i) :
+    n0 + accepted + 4 ≤ 320 := by
+  omega
+
 /-! ### Part A: General FIPS 203 / 204 Full-Polynomial Bit-Stream Bijection -/
 
 /-- Reconstruct a k-bit unsigned integer from a bit stream (LSB first). -/

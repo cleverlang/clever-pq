@@ -808,17 +808,33 @@ fun dsaChkNormSigned(r0: &Array<Secret<U32>, 256>, bound: U32): Secret<U32> {
 
 // ---- Rejection sampling: RejNTTPoly (1x, 2x), RejBoundedPoly (eta=2, eta=4), SampleInBall ----
 
-private fun dsaRejNttBlock(t: &mut Array<U32, 320>, buf: &Array<U8, 168>, n0: U64): U64 {
-  var n = n0
-  for (i in 0u64 until 56u64) {
-    val b0 = buf[3u64 * i].toU32()
-    val b1 = buf[3u64 * i + 1u64].toU32()
-    val b2 = (buf[3u64 * i + 2u64] & 0x7Fu8).toU32()
-    val c = b0 | (b1 << 8) | (b2 << 16)
-    if (n < 320u64) { t[n] = c }
-    n = n +% (c < DSA_Q).toU64()
+private inline fun dsaRejNttFour(t: &mut Array<U32, 320>, bytes: Vec<U8, 16>, n: U64): U64 {
+  // Four little-endian 23-bit candidates in the first 12 bytes.
+  val padded = bytes.shuffle(0, 1, 2, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10, 11, 11)
+  val candidates = Vec<U32, 4>.from(padded) & Vec<U32, 4>.splat(0x7FFFFFu32)
+  val accepted = candidates.lt(Vec<U32, 4>.splat(DSA_Q))
+  // At most 56 candidates are appended to an initial count below 256.
+  if (n <= 316u64) {
+    if (allNonZero(accepted)) {
+      candidates.store(t, n)
+      return n + 4u64
+    }
+    val mask = maskBits(Vec<U8, 16>.from(accepted))
+    val (packed, count) = compressLanes(Vec<U8, 16>.from(candidates), mask)
+    Vec<U32, 4>.from(packed).store(t, n)
+    return n + (count >> 2)
   }
   n
+}
+
+private fun dsaRejNttBlock(t: &mut Array<U32, 320>, buf: &Array<U8, 168>, n0: U64): U64 {
+  var n = n0
+  for (i in 0u64 until 13u64) {
+    n = dsaRejNttFour(t, Vec<U8, 16>.load(buf, 12u64 * i), n)
+  }
+  // The last group starts at byte 156. Read the final 16 bytes in bounds.
+  val tail = Vec<U8, 16>.load(buf, 152u64).shuffle(4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0, 0)
+  dsaRejNttFour(t, tail, n)
 }
 
 fun dsaSampleNtt(p: &mut Array<U32, 256>, rho: &Array<U8, 32>, s: U8, r: U8) {
