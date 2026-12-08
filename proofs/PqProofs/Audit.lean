@@ -1,21 +1,24 @@
 /-
   PqProofs/Audit.lean
 
-  Exhaustive kernel-level axiom audit for all theorems across:
-    - PqProofs.MlKemArith
-    - PqProofs.MlDsaArith
-    - PqProofs.MlDsaRounding
-    - PqProofs.BitPacking
-    - PqProofs.SlhDsaParams
-    - PqProofs.SlhDsaAddress
-    - PqProofs.SlhDsaEncoding
-    - PqProofs.SlhDsaWots
-    - PqProofs.SlhDsaTrees
+  Kernel-level axiom audit of every PqProofs module.
 
-  Fails compilation if ANY theorem in ANY module uses sorryAx, Lean.ofReduceBool,
-  Lean.trustCompiler, or any custom axiom outside {propext, Classical.choice, Quot.sound},
-  if any audited module declares an axiom, or if any audited module has fewer theorems
-  than its pinned minimum (so a module cannot silently drop out of the audit).
+  Enumeration is by MODULE, not by name prefix: every constant whose defining module is
+  an audited module is checked, including `private` declarations (whose names live under
+  `_private.<module>...` and are invisible to a namespace-prefix scan) and all
+  compiler-generated auxiliaries (equation lemmas, `match_` helpers, `_proof_` terms).
+
+  The build fails if
+    * any audited theorem, definition or opaque constant depends on an axiom outside
+      {propext, Classical.choice, Quot.sound} (this rejects `sorryAx`,
+      `Lean.ofReduceBool`, `Lean.trustCompiler`, compiler-evaluation axioms and any
+      custom axiom), or any audited module declares an axiom;
+    * a module's count of hand-written theorems (theorems with a source declaration
+      range, i.e. written in the file, private ones included) drops below its pin.
+
+  Reported per module: audited constants (everything checked), hand-written theorems
+  (and how many are private).  For the ML-KEM / ML-DSA modules the legacy
+  namespace-prefix count is also reported and pinned, unchanged.
 -/
 import Lean
 import PqProofs.MlKemArith
@@ -27,54 +30,86 @@ import PqProofs.SlhDsaAddress
 import PqProofs.SlhDsaEncoding
 import PqProofs.SlhDsaWots
 import PqProofs.SlhDsaTrees
+import PqProofs.SlhDsaFors
+import PqProofs.SlhDsaSign
 
 open Lean
 
-private def allowedAxioms : List Name :=
+namespace PqProofs.Audit
+
+def allowedAxioms : List Name :=
   [``propext, ``Classical.choice, ``Quot.sound]
 
-/-- Audited namespaces and the minimum number of theorems each must contain. -/
-private def auditedModules : List (Name × Nat) := [
-  (`PqProofs.MlKemArith, 78),
-  (`PqProofs.MlDsaArith, 48),
-  (`PqProofs.MlDsaRounding, 23),
-  (`PqProofs.BitPacking, 54),
-  (`PqProofs.SlhDsaParams, 87),
-  (`PqProofs.SlhDsaAddress, 47),
-  (`PqProofs.SlhDsaEncoding, 52),
-  (`PqProofs.SlhDsaWots, 48),
-  (`PqProofs.SlhDsaTrees, 56)
+/-- Audited modules with (minimum hand-written theorems, minimum legacy prefix count;
+    0 = no legacy pin). -/
+def auditedModules : List (Name × Nat × Nat) := [
+  (`PqProofs.MlKemArith, 80, 78),
+  (`PqProofs.MlDsaArith, 49, 48),
+  (`PqProofs.MlDsaRounding, 24, 23),
+  (`PqProofs.BitPacking, 54, 54),
+  (`PqProofs.SlhDsaParams, 67, 0),
+  (`PqProofs.SlhDsaAddress, 34, 0),
+  (`PqProofs.SlhDsaEncoding, 44, 0),
+  (`PqProofs.SlhDsaWots, 60, 0),
+  (`PqProofs.SlhDsaTrees, 87, 0),
+  (`PqProofs.SlhDsaFors, 18, 0),
+  (`PqProofs.SlhDsaSign, 25, 0)
 ]
 
-#eval show MetaM Unit from do
+structure ModuleReport where
+  constants : Nat := 0
+  theorems : Nat := 0
+  handWritten : Nat := 0
+  privateHandWritten : Nat := 0
+  legacyPrefix : Nat := 0
+
+/-- Check every constant defined in module `mod`; throw on a forbidden axiom. -/
+def auditModule (mod : Name) : MetaM ModuleReport := do
   let env ← getEnv
-  let mut total := 0
-  for (pfx, minCount) in auditedModules do
-    let mut modCount := 0
-    for (name, cinfo) in env.constants.map₁.toList do
-      if pfx.isPrefixOf name && !name.isInternalDetail then
-        match cinfo with
-        | .thmInfo _ =>
-          modCount := modCount + 1
-          total := total + 1
-          let axs ← Lean.collectAxioms name
-          for ax in axs do
-            if !allowedAxioms.contains ax then
-              throwError s!"FORBIDDEN AXIOM {ax} used by theorem {name}"
-        | .axiomInfo _ =>
-          throwError s!"FORBIDDEN USER AXIOM declared: {name}"
-        | .defnInfo _ =>
-          let axs ← Lean.collectAxioms name
-          for ax in axs do
-            if !allowedAxioms.contains ax then
-              throwError s!"FORBIDDEN AXIOM {ax} used by definition {name}"
-        | _ => pure ()
-    if modCount == 0 then
-      throwError s!"AUDIT FAILURE: {pfx} contributes 0 theorems (module not audited)"
-    if modCount < minCount then
-      throwError s!"AUDIT FAILURE: {pfx} has {modCount} theorems, expected at least {minCount}"
-    IO.println s!"[AUDIT PASS] {pfx}: {modCount} theorems, 0 forbidden axioms"
-  IO.println s!"[AUDIT PASS] TOTAL: {total} theorems verified clean (standard axioms only)"
+  let some idx := env.getModuleIdx? mod
+    | throwError s!"AUDIT FAILURE: module {mod} is not imported"
+  let mut r : ModuleReport := {}
+  for (name, cinfo) in env.constants.map₁.toList do
+    if env.getModuleIdxFor? name != some idx then continue
+    r := { r with constants := r.constants + 1 }
+    match cinfo with
+    | .axiomInfo _ => throwError s!"FORBIDDEN USER AXIOM declared: {name}"
+    | .thmInfo _ | .defnInfo _ | .opaqueInfo _ =>
+      for ax in ← collectAxioms name do
+        if !allowedAxioms.contains ax then
+          throwError s!"FORBIDDEN AXIOM {ax} used by {name}"
+    | _ => pure ()
+    if let .thmInfo _ := cinfo then
+      r := { r with theorems := r.theorems + 1 }
+      if (← findDeclarationRanges? name).isSome then
+        r := { r with handWritten := r.handWritten + 1 }
+        if isPrivateName name then
+          r := { r with privateHandWritten := r.privateHandWritten + 1 }
+      if mod.isPrefixOf name && !name.isInternalDetail then
+        r := { r with legacyPrefix := r.legacyPrefix + 1 }
+  return r
+
+/-- Audit a list of modules against their pins, printing one line per module. -/
+def runAudit (mods : List (Name × Nat × Nat)) : MetaM Unit := do
+  let mut constants := 0
+  let mut handWritten := 0
+  let mut privates := 0
+  for (mod, minHand, minLegacy) in mods do
+    let r ← auditModule mod
+    if r.handWritten < minHand then
+      throwError s!"AUDIT FAILURE: {mod} has {r.handWritten} hand-written theorems, pinned {minHand}"
+    if r.legacyPrefix < minLegacy then
+      throwError s!"AUDIT FAILURE: {mod} legacy prefix count {r.legacyPrefix} < pinned {minLegacy}"
+    let legacy := if minLegacy == 0 then "" else s!", legacy prefix count {r.legacyPrefix}"
+    IO.println s!"[AUDIT PASS] {mod}: {r.constants} constants audited, {r.handWritten} hand-written theorems ({r.privateHandWritten} private){legacy}, 0 forbidden axioms"
+    constants := constants + r.constants
+    handWritten := handWritten + r.handWritten
+    privates := privates + r.privateHandWritten
+  IO.println s!"[AUDIT PASS] TOTAL: {constants} audited declarations, {handWritten} hand-written theorems ({privates} private), standard axioms only"
+
+end PqProofs.Audit
+
+#eval PqProofs.Audit.runAudit PqProofs.Audit.auditedModules
 
 -- Explicit #print axioms checks on headline theorems from each module
 #print axioms PqProofs.MlKemArith.montReduceUnsigned_congr
@@ -139,20 +174,70 @@ private def auditedModules : List (Name × Nat) := [
 
 #print axioms PqProofs.SlhDsaWots.chain_compose
 #print axioms PqProofs.SlhDsaWots.masked_capture
-#print axioms PqProofs.SlhDsaWots.capture_16
 #print axioms PqProofs.SlhDsaWots.wots_sign_verify
 #print axioms PqProofs.SlhDsaWots.wots_sign_verify_digits
-#print axioms PqProofs.SlhDsaWots.batch_endpoints
-#print axioms PqProofs.SlhDsaWots.batch_pkFromSig
-#print axioms PqProofs.SlhDsaWots.batch_endpoints_perm
+#print axioms PqProofs.SlhDsaWots.slhJobWotsSign_eq_alg7
+#print axioms PqProofs.SlhDsaWots.jobLinkRoot_eq_pkFromSig
+#print axioms PqProofs.SlhDsaWots.leavesPk_eq_pkGen
+#print axioms PqProofs.SlhDsaWots.leavesRow_eq_sign
+#print axioms PqProofs.SlhDsaWots.quad_capture_lane
+#print axioms PqProofs.SlhDsaWots.run_correct
+#print axioms PqProofs.SlhDsaWots.wotsFromSig_correct
+#print axioms PqProofs.SlhDsaWots.slhWotsFromSig_eq_alg8
 
 #print axioms PqProofs.SlhDsaTrees.rootFromAuth_authPath
 #print axioms PqProofs.SlhDsaTrees.xmss_rootFromAuth_complete
 #print axioms PqProofs.SlhDsaTrees.fors_rootFromAuth_complete
 #print axioms PqProofs.SlhDsaTrees.treehash_spec
-#print axioms PqProofs.SlhDsaTrees.xmss_treehash_sign_verify
-#print axioms PqProofs.SlhDsaTrees.fors_treehash_sign_verify
+#print axioms PqProofs.SlhDsaTrees.treehash_frame
+#print axioms PqProofs.SlhDsaTrees.tileAt_spec
+#print axioms PqProofs.SlhDsaTrees.tileCapture_spec
+#print axioms PqProofs.SlhDsaTrees.tiledRun_spec
+#print axioms PqProofs.SlhDsaTrees.slhTreeHash_spec
+#print axioms PqProofs.SlhDsaTrees.heapTable_spec
+#print axioms PqProofs.SlhDsaTrees.cachedAuth_spec
+#print axioms PqProofs.SlhDsaTrees.reduceParts_spec
+#print axioms PqProofs.SlhDsaTrees.join_spec
+#print axioms PqProofs.SlhDsaTrees.threadParts_auth
+#print axioms PqProofs.SlhDsaTrees.kernel_guards
+#print axioms PqProofs.SlhDsaTrees.xmss_tiled_sign_verify
+#print axioms PqProofs.SlhDsaTrees.fors_tiled_sign_verify
+#print axioms PqProofs.SlhDsaTrees.xmss_parts_live
+#print axioms PqProofs.SlhDsaTrees.fors_parts_live
+#print axioms PqProofs.SlhDsaTrees.fors_small_live
+#print axioms PqProofs.SlhDsaTrees.fors_small_threaded
 #print axioms PqProofs.SlhDsaTrees.ht_sign_verify
-#print axioms PqProofs.SlhDsaTrees.htSignCached_eq_htSign
+#print axioms PqProofs.SlhDsaTrees.htSignCached_wire
+#print axioms PqProofs.SlhDsaTrees.tableCache_valid
+#print axioms PqProofs.SlhDsaTrees.htSignTable_wire_verify
+#print axioms PqProofs.SlhDsaTrees.keygen_root
 #print axioms PqProofs.SlhDsaTrees.slh_ht_sign_verify
-#print axioms PqProofs.SlhDsaTrees.slh_htSignCached_eq
+#print axioms PqProofs.SlhDsaTrees.slh_keygen_root
+#print axioms PqProofs.SlhDsaTrees.slh_htSignTable_wire_verify
+#print axioms PqProofs.SlhDsaTrees.nodeDiff_eq_zero
+#print axioms PqProofs.SlhDsaTrees.jobDiff_eq_zero
+#print axioms PqProofs.SlhDsaTrees.part_twin_detect
+#print axioms PqProofs.SlhDsaTrees.join_twin_detect
+
+#print axioms PqProofs.SlhDsaFors.fors_indices_eq_base2b
+#print axioms PqProofs.SlhDsaFors.fors_sign_pkFromSig
+#print axioms PqProofs.SlhDsaFors.fors_round_trip_live
+#print axioms PqProofs.SlhDsaFors.slhForsFromSig_eq_alg17
+#print axioms PqProofs.SlhDsaFors.slhForsFromSig_eq_pkFromSig
+#print axioms PqProofs.SlhDsaFors.slhForsSign_eq_alg16
+#print axioms PqProofs.SlhDsaFors.fors_tree_adrs_unique
+#print axioms PqProofs.SlhDsaFors.fors_prf_adrs_unique
+
+#print axioms PqProofs.SlhDsaSign.ht_sign_verify_bool
+#print axioms PqProofs.SlhDsaSign.slh_ht_sign_verify_bool
+#print axioms PqProofs.SlhDsaSign.ph_tables
+#print axioms PqProofs.SlhDsaSign.prefix_pure
+#print axioms PqProofs.SlhDsaSign.prefix_prehash
+#print axioms PqProofs.SlhDsaSign.pure_ne_prehash
+#print axioms PqProofs.SlhDsaSign.kernel_msg_inj
+#print axioms PqProofs.SlhDsaSign.slh_sign_verify
+#print axioms PqProofs.SlhDsaSign.kVerifyDigest_eq_spec
+#print axioms PqProofs.SlhDsaSign.kVerifyMessage_eq_spec
+#print axioms PqProofs.SlhDsaSign.hardened_release_sound
+#print axioms PqProofs.SlhDsaSign.join_release_sound
+#print axioms PqProofs.SlhDsaSign.kernel_accepts_honest

@@ -22,8 +22,6 @@
 
 namespace PqProofs.SlhDsaAddress
 
-set_option linter.unusedVariables false
-
 /-! ### Address types and record -/
 
 /-- FIPS 205 Table 1 address types. -/
@@ -183,8 +181,6 @@ theorem be8_val (w : Nat) :
 /-! ### Lengths -/
 
 theorem toBytes_length (a : Adrs) : (toBytes a).length = 32 := rfl
-theorem codeBytes32_length (a : Adrs) : (codeBytes32 a).length = 32 := rfl
-theorem codeBytes22_length (a : Adrs) : (codeBytes22 a).length = 22 := rfl
 theorem compress_length (a : Adrs) : (compress (toBytes a)).length = 22 := rfl
 
 theorem toBytes_lt_256 (a : Adrs) : ∀ x ∈ toBytes a, x < 256 := by

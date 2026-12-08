@@ -27,8 +27,6 @@ import PqProofs.SlhDsaParams
 
 namespace PqProofs.SlhDsaEncoding
 
-set_option linter.unusedVariables false
-
 /-! ### Part A: MSB-first bit windows -/
 
 /-- Bit p of byte string X, most significant bit of each byte first. -/
@@ -435,7 +433,7 @@ def codeSum (X : Nat → Nat) : Nat → Nat
 def codeDigit (n : Nat) (X : Nat → Nat) (j : Nat) : Nat :=
   if j < 2 * n then
     (if j % 2 = 0 then X (j / 2) >>> 4 else X (j / 2) &&& 15)
-  else if j = 2 * n then (codeSum X n >>> 8) % 256
+  else if j = 2 * n then (codeSum X n >>> 8) &&& 15
   else if j = 2 * n + 1 then (codeSum X n >>> 4) &&& 15
   else codeSum X n &&& 15
 
@@ -480,7 +478,10 @@ theorem codeDigit_eq_wotsDigits (n : Nat) (X : Nat → Nat) (hX : ∀ j, X j < 2
       congr 2; omega
   · simp only [hlt, ↓reduceIte]
     by_cases h0 : j = 2 * n
-    · simp only [h0, ↓reduceIte, Nat.sub_self, Nat.mul_zero]; exact c0.symm
+    · simp only [h0, ↓reduceIte, Nat.sub_self, Nat.mul_zero]
+      rw [c0, lo_eq, Nat.shiftRight_eq_div_pow]
+      simp only [Nat.reducePow]
+      omega
     · by_cases h1 : j = 2 * n + 1
       · have hne : ¬ (2 * n + 1 = 2 * n) := by omega
         simp only [h1, hne, ↓reduceIte]

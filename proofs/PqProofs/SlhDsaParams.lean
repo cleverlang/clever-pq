@@ -24,8 +24,6 @@
 
 namespace PqProofs.SlhDsaParams
 
-set_option linter.unusedVariables false
-
 /-! ### Closed parameter enumerations -/
 
 /-- The six FIPS 205 Table 2 tree layouts. -/
@@ -165,10 +163,6 @@ theorem len2_eq (r : Row) : r.geom.len2 = 3 := by
 theorem len_eq (r : Row) : r.geom.len = 2 * r.geom.n + 3 := by
   cases r <;> decide
 
-theorem pkBytes_eq (r : Row) : r.geom.pkBytes = 2 * r.geom.n := rfl
-
-theorem skBytes_eq (r : Row) : r.geom.skBytes = 4 * r.geom.n := rfl
-
 theorem sigBytes_eq_published (r : Row) : r.geom.sigBytes = r.publishedSigBytes := by
   cases r <;> decide
 
@@ -189,10 +183,6 @@ theorem paramSet_len1 (p : ParamSet) : p.geom.len1 = 2 * p.geom.n := len1_eq p.r
 theorem paramSet_len2 (p : ParamSet) : p.geom.len2 = 3 := len2_eq p.row
 
 theorem paramSet_len (p : ParamSet) : p.geom.len = 2 * p.geom.n + 3 := len_eq p.row
-
-theorem paramSet_pk (p : ParamSet) : p.geom.pkBytes = 2 * p.geom.n := rfl
-
-theorem paramSet_sk (p : ParamSet) : p.geom.skBytes = 4 * p.geom.n := rfl
 
 theorem paramSet_sig (p : ParamSet) : p.geom.sigBytes = p.row.publishedSigBytes :=
   sigBytes_eq_published p.row

@@ -7,3 +7,5 @@ import PqProofs.SlhDsaAddress
 import PqProofs.SlhDsaEncoding
 import PqProofs.SlhDsaWots
 import PqProofs.SlhDsaTrees
+import PqProofs.SlhDsaFors
+import PqProofs.SlhDsaSign
