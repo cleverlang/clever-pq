@@ -761,3 +761,61 @@ export fun pq_slhdsa_shake_256f_verify_prehash(
 ): Bool {
   slhVerify(pk, msg, ctx, ph_id, sig, SLH_256F, true, SLH_PREHASH)
 }
+
+// Private scheduler ABI. See jobs.clvr for the staged signing operations.
+
+@noabort(strict)
+export fun slhdsa_prepare(
+  set: U8, layers: U8, hedged: Bool, sk: &Slice<Secret<U8>>, msg: &Bytes, ctx: &Bytes,
+  addrnd: &Slice<Secret<U8>>, plan: &mut Bytes
+): Bool {
+  val ok = slhPrepareJob(set, layers, hedged, sk, msg, ctx, addrnd, plan)
+  if (!ok) { plan.fill(0u8) }
+  ok
+}
+
+@noabort(strict)
+export fun slhdsa_fors_job(
+  set: U8, sk: &Slice<Secret<U8>>, plan: &Bytes, tree: U32, part: U32,
+  row: &mut Slice<Secret<U8>>
+): Bool {
+  val ok = slhForsPartJob(set, sk, plan, tree, part, row)
+  if (!ok) { row.fill(0u8) }
+  ok
+}
+
+@noabort(strict)
+export fun slhdsa_xmss_job(
+  set: U8, phase: U8, sk: &Slice<Secret<U8>>, plan: &Bytes, layer: U32, part: U32,
+  wots_input: &Slice<Secret<U8>>, row: &mut Slice<Secret<U8>>
+): Bool {
+  val ok = slhXmssPartJob(set, phase, sk, plan, layer, part, wots_input, row)
+  if (!ok) { row.fill(0u8) }
+  ok
+}
+
+@noabort(strict)
+export fun slhdsa_cache_build_job(
+  set: U8, layers: U8, phase: U8, sk: &Slice<Secret<U8>>, entry: U32,
+  link_nodes: &Slice<Secret<U8>>, row: &mut Slice<Secret<U8>>
+): Bool {
+  val ok = slhCacheBuildJob(set, layers, phase, sk, entry, link_nodes, row)
+  if (!ok) { row.fill(0u8) }
+  ok
+}
+
+@noabort(strict)
+export fun slhdsa_join_hardened(
+  set: U8, phase: U8, hedged: Bool, sk: &Slice<Secret<U8>>, msg: &Bytes,
+  ctx: &Bytes, addrnd: &Slice<Secret<U8>>, plan: &Bytes, fors_rows: &Slice<Secret<U8>>,
+  xmss_rows: &Slice<Secret<U8>>, cache: &Slice<Secret<U8>>, inputs: &mut Slice<Secret<U8>>,
+  stage: &mut Slice<Secret<U8>>, sig: &mut Bytes
+): Bool {
+  val ok = slhJoinJob(set, phase, hedged, sk, msg, ctx, addrnd, plan, fors_rows, xmss_rows, cache, inputs, stage, sig)
+  if (!ok) {
+    inputs.fill(0u8)
+    stage.fill(0u8)
+    sig.fill(0u8)
+  }
+  ok
+}

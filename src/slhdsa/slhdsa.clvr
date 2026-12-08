@@ -12,7 +12,7 @@ const SLH_256F: SlhParams = SlhParams(32, 68, 17, 4, 9, 35, 49)
 
 data SlhIndices(val tree: U64, val leaf: U32)
 
-private fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
+fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
   val mdBytes = (p.k *% p.a.toU64() +% 7u64) / 8u64
   val treeBits = p.h -% p.hp
   val treeBytes = (treeBits +% 7u32) / 8u32
@@ -33,7 +33,7 @@ private fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
 }
 
 // base_2^a interprets the digest as a most-significant-bit-first bit string.
-private fun slhForsIndex(digest: &Array<U8, 64>, tree: U64, a: U32): U32 {
+fun slhForsIndex(digest: &Array<U8, 64>, tree: U64, a: U32): U32 {
   val bit = tree *% a.toU64()
   val start = bit >> 3
   if (start > 61u64 || a > 14u32) { return 0u32 }
@@ -225,6 +225,15 @@ private fun slhVerifyMessage(
   if (n > 32u64 || root.len < n || sig.len < n) { return false }
   var digest: Array<U8, 64> = [0u8; 64]
   slhHashMessage(digest, hash, p.m, sig.sub(0, n), root, prefix, msg)
+  slhVerifyDigest(root, hash, digest, sig, p)
+}
+
+fun slhVerifyDigest(
+  root: &Slice<Secret<U8>>, hash: &SlhHash, digest: &Array<U8, 64>, sig: &Slice<Secret<U8>>,
+  p: &SlhParams
+): Bool {
+  val n = p.n
+  if (n > 32u64 || root.len < n || sig.len < n) { return false }
   val indices = slhIndices(digest, p)
   var tree = indices.tree
   var leaf = indices.leaf
