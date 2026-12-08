@@ -1,6 +1,7 @@
 package pq
 
 import self.keccak.*
+import pq.tuning.PQ_SLH_WASM
 
 const SLH_WOTS_HASH: U32 = 0
 const SLH_WOTS_PK: U32 = 1
@@ -228,7 +229,7 @@ fun slhShakeWotsChain4(
   for (i in 0u64 until words) {
     Vec<U64, 4>.splat(seed.loadLe64(8u64 * i)).store(state, digest + 4u64 * i)
   }
-  keccakP1600x4(state)
+  slhKeccak4(state)
   val lane = captureLane.toU64() & 3u64
   if (captureLane < 4u32) {
     for (i in 0u64 until words) {
@@ -239,20 +240,25 @@ fun slhShakeWotsChain4(
   val stepOffset = 4u64 * (words + 3u64)
   val addressStep = Vec<U64, 4>.load(prefix, stepOffset)
   for (step in 0u32 until rounds) {
-    val lane0 = Vec<U64, 4>.load(state, 0)
-    val lane1 = Vec<U64, 4>.load(state, 4)
-    val lane2 = Vec<U64, 4>.load(state, 8)
-    val lane3 = Vec<U64, 4>.load(state, 12)
-    state = prefix
-    if (wots) {
-      val counter = Vec<U64, 4>.splat(byteSwap(step).toU64() << 32)
-      (addressStep | counter).store(state, stepOffset)
+    if (PQ_SLH_WASM) {
+      val counter = if (wots) { byteSwap(step).toU64() << 32 } else { 0u64 }
+      slhWasmShakeShort4(state, prefix, words, addressStep | Vec<U64, 4>.splat(counter))
+    } else {
+      val lane0 = Vec<U64, 4>.load(state, 0)
+      val lane1 = Vec<U64, 4>.load(state, 4)
+      val lane2 = Vec<U64, 4>.load(state, 8)
+      val lane3 = Vec<U64, 4>.load(state, 12)
+      state = prefix
+      if (wots) {
+        val counter = Vec<U64, 4>.splat(byteSwap(step).toU64() << 32)
+        (addressStep | counter).store(state, stepOffset)
+      }
+      lane0.store(state, digest)
+      lane1.store(state, digest + 4u64)
+      if (words > 2u64) { lane2.store(state, digest + 8u64) }
+      if (words > 3u64) { lane3.store(state, digest + 12u64) }
+      slhKeccak4(state)
     }
-    lane0.store(state, digest)
-    lane1.store(state, digest + 4u64)
-    if (words > 2u64) { lane2.store(state, digest + 8u64) }
-    if (words > 3u64) { lane3.store(state, digest + 12u64) }
-    keccakP1600x4(state)
     if (captureLane < 4u32) {
       val take = digit == step +% 1u32
       for (i in 0u64 until words) {
@@ -330,17 +336,21 @@ fun slhShakeVerifyChain4(
   val stepIncrement = Vec<U64, 4>.splat(1u64 << 56)
   var addressStep = Vec<U64, 4>.load(prefix, stepOffset)
   for (step in 0u32 until steps) {
-    val lane0 = Vec<U64, 4>.load(state, 0)
-    val lane1 = Vec<U64, 4>.load(state, 4)
-    val lane2 = Vec<U64, 4>.load(state, 8)
-    val lane3 = Vec<U64, 4>.load(state, 12)
-    state = prefix
-    addressStep.store(state, stepOffset)
-    lane0.store(state, digest)
-    lane1.store(state, digest + 4u64)
-    if (words > 2u64) { lane2.store(state, digest + 8u64) }
-    if (words > 3u64) { lane3.store(state, digest + 12u64) }
-    keccakP1600x4(state)
+    if (PQ_SLH_WASM) {
+      slhWasmShakeShort4(state, prefix, words, addressStep)
+    } else {
+      val lane0 = Vec<U64, 4>.load(state, 0)
+      val lane1 = Vec<U64, 4>.load(state, 4)
+      val lane2 = Vec<U64, 4>.load(state, 8)
+      val lane3 = Vec<U64, 4>.load(state, 12)
+      state = prefix
+      addressStep.store(state, stepOffset)
+      lane0.store(state, digest)
+      lane1.store(state, digest + 4u64)
+      if (words > 2u64) { lane2.store(state, digest + 8u64) }
+      if (words > 3u64) { lane3.store(state, digest + 12u64) }
+      slhKeccak4(state)
+    }
     addressStep = addressStep +% stepIncrement
   }
   slhShakeRead4(nodes, state)
@@ -379,10 +389,13 @@ fun slhTweakBatch4(
       s[4u64 * used + lane] = 0x1fu64
       s[64u64 + lane] = s[64u64 + lane] | 0x8000000000000000u64
     }
-    if (three) { slhKeccak3(s) } else { keccakP1600x4(s) }
+    if (three) { slhKeccak3(s) } else { slhKeccak4(s) }
     slhShakeRead4(nodes, s)
   } else if (pair && n != 16u64) {
     slhSha512Tweak4(nodes, hash, a, right, n)
+  } else if (PQ_SLH_WASM) {
+    var selected: Array<Secret<U8>, 32> = [0u8; 32]
+    slhWasmSha256Tweak4(nodes, selected, hash, a, right, pair, false, 1u32, 4u32, 0u32)
   } else {
     var selected: Array<Secret<U8>, 32> = [0u8; 32]
     val prefix = slhSha256Prefix(hash, a.base, false)

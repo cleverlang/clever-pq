@@ -71,7 +71,7 @@ fun slhWotsHashUpdate4(t: &mut SlhWotsHash4, hash: &SlhHash, endpoint: &Array<Se
         (Vec<U64, 4>.load(t.sponge, slot) ^ words).store(t.sponge, slot)
         pos = pos +% 1u64
         if (pos == 17u64) {
-          if (three) { slhKeccak3(t.sponge) } else { keccakP1600x4(t.sponge) }
+          if (three) { slhKeccak3(t.sponge) } else { slhKeccak4(t.sponge) }
           pos = 0u64
         }
       }
@@ -101,7 +101,7 @@ fun slhWotsHashFinal4(out: &mut Array<Secret<U8>, 128>, t: &mut SlhWotsHash4, ha
     val slot = 4u64 * (t.position[0] % 17u64)
     (Vec<U64, 4>.load(t.sponge, slot) ^ Vec<U64, 4>.splat(0x1fu64)).store(t.sponge, slot)
     (Vec<U64, 4>.load(t.sponge, 64) ^ Vec<U64, 4>.splat(0x8000000000000000u64)).store(t.sponge, 64)
-    if (three) { slhKeccak3(t.sponge) } else { keccakP1600x4(t.sponge) }
+    if (three) { slhKeccak3(t.sponge) } else { slhKeccak4(t.sponge) }
     slhShakeRead4(out, t.sponge)
   } else {
     val narrow = n == 16u64

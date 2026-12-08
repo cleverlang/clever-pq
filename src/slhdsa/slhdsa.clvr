@@ -1,5 +1,8 @@
 package pq
 
+import pq.tuning.PQ_SLH_ZEN5
+import pq.tuning.PQ_SLH_WASM
+
 // FIPS 205 Table 2. SHA2 and SHAKE share the six tree layouts.
 data SlhParams(val n: U64, val h: U32, val d: U32, val hp: U32, val a: U32, val k: U64, val m: U64)
 
@@ -109,7 +112,7 @@ private fun slhForsSmallTrees(
             indices[lane] = ((firstTree +% lane) *% count +% pair).truncU32()
           }
           val addrs = SlhBatchAddress(base, keys, heights, indices)
-          val three = p.k -% firstTree == 3u64
+          val three = !PQ_SLH_WASM && p.k -% firstTree == 3u64
           slhTweakBatch4(left, hash, addrs, right, true, three)
           for (lane in 0u64 until 4u64) {
             top.sub(128u64 * lane + 32u64 * pair, 32).copyFrom(left.sub(32u64 * lane, 32))
@@ -137,7 +140,7 @@ private fun slhForsSign(
   val n = hash.n
   if (n > 32u64 || p.k > 35u64) { return }
   var roots: Array<Secret<U8>, 1120> = [0u8; 1120]
-  if (p.a <= 9u32) {
+  if (!PQ_SLH_ZEN5 && p.a <= 9u32) {
     slhForsSmallTrees(roots, sig, emit, hash, seed, base, digest, p)
   } else {
     for (tree in 0u64 until p.k) {
@@ -169,46 +172,50 @@ private fun slhForsFromSig(
   val n = hash.n
   if (n > 32u64 || p.k > 35u64) { return }
   var roots: Array<Secret<U8>, 1120> = [0u8; 1120]
-  for (group in 0u64 until (p.k +% 3u64) / 4u64) {
-    val first = 4u64 * group
-    var indices: Array<U32, 4> = [0u32; 4]
-    var offsets: Array<U64, 4> = [0u64; 4]
-    var nodes: Array<Secret<U8>, 128> = [0u8; 128]
-    for (lane in 0u64 until 4u64) {
-      val tree = first +% lane
-      if (tree < p.k) {
-        indices[lane] = (tree.truncU32() << (p.a & 31u32)) +% slhForsIndex(digest, tree, p.a)
-        val off = n +% tree *% (1u64 + p.a.toU64()) *% n
-        offsets[lane] = off
-        slhReadNode(nodes.sub(32u64 * lane, 32), sig, off, n)
-      }
-    }
-    val keys: Array<U32, 4> = [base.keyPair; 4]
-    val leaves = SlhBatchAddress(base, keys, [0u32; 4], indices)
-    val three = p.k -% first == 3u64
-    slhTweakBatch4(nodes, hash, leaves, SLH_EMPTY_BATCH, false, three)
-    for (level in 0u32 until p.a) {
-      var right: Array<Secret<U8>, 128> = [0u8; 128]
+  if (PQ_SLH_ZEN5) {
+    slhZenForsFromSig(roots, sig, hash, base, digest, p)
+  } else {
+    for (group in 0u64 until (p.k +% 3u64) / 4u64) {
+      val first = 4u64 * group
+      var indices: Array<U32, 4> = [0u32; 4]
+      var offsets: Array<U64, 4> = [0u64; 4]
+      var nodes: Array<Secret<U8>, 128> = [0u8; 128]
       for (lane in 0u64 until 4u64) {
-        val slot = 32u64 * lane
-        val off = offsets[lane] +% (level.toU64() + 1u64) *% n
-        if ((indices[lane] & 1u32) == 0u32) {
-          slhReadNode(right.sub(slot, 32), sig, off, n)
-        } else {
-          right.sub(slot, 32).copyFrom(nodes.sub(slot, 32))
-          slhReadNode(nodes.sub(slot, 32), sig, off, n)
+        val tree = first +% lane
+        if (tree < p.k) {
+          indices[lane] = (tree.truncU32() << (p.a & 31u32)) +% slhForsIndex(digest, tree, p.a)
+          val off = n +% tree *% (1u64 + p.a.toU64()) *% n
+          offsets[lane] = off
+          slhReadNode(nodes.sub(32u64 * lane, 32), sig, off, n)
         }
-        indices[lane] = indices[lane] >> 1
       }
-      val heights: Array<U32, 4> = [level +% 1u32; 4]
-      val parents = SlhBatchAddress(base, keys, heights, indices)
-      slhTweakBatch4(nodes, hash, parents, right, true, three)
-    }
-    for (lane in 0u64 until 4u64) {
-      val tree = first +% lane
-      val rootOff = tree *% n
-      if (tree < p.k && rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
-        roots.sub(rootOff, n).copyFrom(nodes.sub(32u64 * lane, n))
+      val keys: Array<U32, 4> = [base.keyPair; 4]
+      val leaves = SlhBatchAddress(base, keys, [0u32; 4], indices)
+      val three = !PQ_SLH_WASM && p.k -% first == 3u64
+      slhTweakBatch4(nodes, hash, leaves, SLH_EMPTY_BATCH, false, three)
+      for (level in 0u32 until p.a) {
+        var right: Array<Secret<U8>, 128> = [0u8; 128]
+        for (lane in 0u64 until 4u64) {
+          val slot = 32u64 * lane
+          val off = offsets[lane] +% (level.toU64() + 1u64) *% n
+          if ((indices[lane] & 1u32) == 0u32) {
+            slhReadNode(right.sub(slot, 32), sig, off, n)
+          } else {
+            right.sub(slot, 32).copyFrom(nodes.sub(slot, 32))
+            slhReadNode(nodes.sub(slot, 32), sig, off, n)
+          }
+          indices[lane] = indices[lane] >> 1
+        }
+        val heights: Array<U32, 4> = [level +% 1u32; 4]
+        val parents = SlhBatchAddress(base, keys, heights, indices)
+        slhTweakBatch4(nodes, hash, parents, right, true, three)
+      }
+      for (lane in 0u64 until 4u64) {
+        val tree = first +% lane
+        val rootOff = tree *% n
+        if (tree < p.k && rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
+          roots.sub(rootOff, n).copyFrom(nodes.sub(32u64 * lane, n))
+        }
       }
     }
   }
