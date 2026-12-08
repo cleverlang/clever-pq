@@ -76,13 +76,13 @@ static double elapsed_ms(uint64_t start) {
 #ifdef CLEVER_SLHDSA_BENCH_PROFILE
 /* One slot per logical job. Only its owner writes it, and dispatch joins all
  * job writes before the caller reads the slots. Worker 0 is the caller. */
-enum { MAX_JOB_SLOTS = 560, MAX_PARTICIPANTS = 18 };
+enum { MAX_JOB_SLOTS = 1120, MAX_PARTICIPANTS = 18 };
 typedef struct {
   _Alignas(128) uint64_t start;
   uint64_t end;
   unsigned worker;
 } JobTime;
-static JobTime job_time[3][MAX_JOB_SLOTS];
+static JobTime job_time[4][MAX_JOB_SLOTS];
 static atomic_uint workers;
 static _Thread_local unsigned worker_id;
 static uint64_t stamp[SLH_EVENT_COUNT];
@@ -123,7 +123,7 @@ static void print_batch_profile(unsigned batch, unsigned first, unsigned last,
       if (!*start || t->start < *start) *start = t->start;
     }
     qsort(durations, n, sizeof *durations, compare_double);
-    const char *const names[] = {"fors", "xmss", "wots"};
+    const char *const names[] = {"fors", "xmss", "wots", "verify"};
     printf(" %s_job_us=%.3f", names[k], sorted_median(durations, n));
   }
   double latency[MAX_PARTICIPANTS];
@@ -151,6 +151,8 @@ static void print_profile(const Corpus *c, const Pair *p, unsigned r) {
          us(stamp[SLH_RELEASE_END], stamp[SLH_CLEANUP_END]));
   print_batch_profile(1, SLH_FORS, SLH_XMSS, stamp[SLH_PUBLISH1], stamp[SLH_REDUCE_BEGIN]);
   print_batch_profile(2, SLH_WOTS, SLH_WOTS, stamp[SLH_PUBLISH2], stamp[SLH_RELEASE_BEGIN]);
+  if (p->threads > 1)
+    print_batch_profile(3, SLH_VERIFY, SLH_VERIFY, stamp[SLH_RELEASE_BEGIN], stamp[SLH_RELEASE_END]);
   putchar('\n');
 }
 #endif

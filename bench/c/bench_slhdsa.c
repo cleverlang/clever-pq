@@ -6,7 +6,7 @@
  *   KeyGen  Clever pq_slhdsa_<set>_keygen_internal(SK.seed, SK.prf, PK.seed)
  *           fastslhdsa_keygen_from_seed(SK.seed || SK.prf || PK.seed)
  *   Sign    pure SLH-DSA, empty context, deterministic (opt_rand = PK.seed), 64-byte messages:
- *           Clever pq_slhdsa_<set>_sign_hardened (--hardened, default) or pq_slhdsa_<set>_sign (--unhardened)
+ *           Clever pq_slhdsa_<set>_sign_hardened (--hardened, default) or pq_slhdsa_<set>_sign (--default-sign)
  *           fastslhdsa_signer_sign_deterministic on a signer with thread_count=1, cache_layers=0, built
  *             outside the timed loop (the key is validated once at init, as OpenSSL handles are in bench_pq.c)
  *           fastslhdsa_sign_deterministic one-shot (re-validates the secret key, recomputing PK.root, per call)
@@ -20,13 +20,9 @@
  * - Paired rounds alternate order: even rounds run Clever first, odd rounds run fastslhdsa first.
  *   Each row reports per-implementation medians and the median of per-round paired ratios.
  * - All implementations in a row run the same iteration count, calibrated per set and operation.
- * - fastslhdsa's exported C ABI always self-checks its signatures (fault hardening). Its
- *   -Dunsafe_unhardened_bench build option only affects its own Zig benchmark module, and
- *   zig-out/lib/libfastslhdsa.a and zig-out-unhardened/lib/libfastslhdsa.a are byte-identical.
- *   --hardened (the default) is therefore the like-for-like comparison; --unhardened times an
- *   unchecked Clever against a still-checked fastslhdsa, and the output says so.
+ * - Both Clever entry points and the fastslhdsa C ABI run the hardened checks.
  *
- * usage: bench_slhdsa [--set <name>]... [--rounds N] [--hardened|--unhardened] [--target-ms T]
+ * usage: bench_slhdsa [--set <name>]... [--rounds N] [--hardened|--default-sign] [--target-ms T]
  *
  * Build (repo root; CLEVER_PQ_HEADER defaults to "clever_pq.h"):
  *   F=<scratch>/fastslhdsa
@@ -423,7 +419,7 @@ static int find_set(const char *name) {
 }
 
 static void usage(const char *argv0) {
-  fprintf(stderr, "usage: %s [--set <name>]... [--rounds N] [--hardened|--unhardened] [--target-ms T]\n", argv0);
+  fprintf(stderr, "usage: %s [--set <name>]... [--rounds N] [--hardened|--default-sign] [--target-ms T]\n", argv0);
   fprintf(stderr, "sets:");
   for (size_t i = 0; i < N_SETS; i++) fprintf(stderr, " %s", SETS[i].tag);
   fprintf(stderr, "\n");
@@ -455,7 +451,7 @@ int main(int argc, char **argv) {
       if (!(g_target_ms > 0)) usage(argv[0]);
     } else if (strcmp(argv[i], "--hardened") == 0) {
       hardened = true;
-    } else if (strcmp(argv[i], "--unhardened") == 0) {
+    } else if (strcmp(argv[i], "--default-sign") == 0 || strcmp(argv[i], "--unhardened") == 0) {
       hardened = false;
     } else {
       usage(argv[0]);
@@ -473,11 +469,7 @@ int main(int argc, char **argv) {
          fastslhdsa_version(), fastslhdsa_cpu_variant(), rounds, g_target_ms);
   printf("Sign: pure, empty ctx, deterministic, 64-byte messages. Clever = %s.\n",
          hardened ? "pq_slhdsa_<set>_sign_hardened (fault-hardened, like fastslhdsa)"
-                  : "pq_slhdsa_<set>_sign (UNHARDENED)");
-  if (!hardened)
-    printf("WARNING --unhardened: fastslhdsa's C ABI always self-checks every signature (its zig-out and\n"
-           "  zig-out-unhardened libraries are byte-identical), so Sign* rows compare an UNCHECKED Clever\n"
-           "  against a CHECKED fastslhdsa. Use --hardened (default) for a like-for-like comparison.\n");
+                  : "pq_slhdsa_<set>_sign (fault-hardened by default)");
   printf("Columns: iterations | Clever median | fastslhdsa median, ratio of medians, p = median of paired ratios.\n");
   printf("Ratio > 1.00x = Clever faster. Sign rows: col 2 = fastslhdsa signer (1 thread, 0 cache layers, key\n"
          "validated once), col 3 = fastslhdsa one-shot (re-validates the key per call).\n\n");

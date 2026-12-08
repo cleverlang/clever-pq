@@ -5,3 +5,4 @@ bench/rust/target/
 *.a
 *.dSYM/
 .DS_Store
+tests/vectors/slhdsa/

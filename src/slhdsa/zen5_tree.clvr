@@ -613,6 +613,44 @@ fun slhZenTreeParents(
 
 const SLH_EMPTY_SEED: Array<Secret<U8>, 32> = [0u8; 32]
 
+// Hash groups of eight FORS parents directly from the tile. The prefix is
+// independent of the height and node number for every FIPS 205 FORS tree.
+module SlhZenForsSha512(N: U64) {
+  const WORDS: U64 = N / 8
+
+  @noabort(strict)
+  fun reduce(
+    tile: &mut Array<Secret<U8>, 8192>, mid: &Array<Secret<U64>, 8>,
+    prefix: &Array<Secret<U64>, 80>, first: U32, height: U32, parents: U64
+  ) {
+    var adr: Array<U64, 8> = [0u64; 8]
+    var children: Array<Secret<U64>, 64> = [0u64; 64]
+    var out: Array<Secret<U64>, 32> = [0u64; 32]
+    for (batch in 0u64 until (parents +% 7u64) / 8u64) {
+      if (batch < 16u64) {
+        for (lane in 0u64 until 8u64) {
+          val index = first +% (8u64 * batch + lane).truncU32()
+          adr[lane] = (height.toU64() << 48) | (index.toU64() << 16)
+          for (word in 0u64 until WORDS) {
+            val slot = 512u64 * batch + 64u64 * lane + 8u64 * word
+            children[8u64 * word + lane] = tile.loadBe64(slot)
+            children[8u64 * (WORDS + word) + lane] = tile.loadBe64(slot + 32u64)
+          }
+        }
+        if (N == 24u64) { z512_h8_n24(out.sub(0, 24), mid, prefix, adr, children.sub(0, 48)) }
+        else { z512_h8_n32(out, mid, prefix, adr, children) }
+        for (lane in 0u64 until 8u64) {
+          for (word in 0u64 until WORDS) {
+            tile.storeBe64(256u64 * batch + 32u64 * lane + 8u64 * word, out[8u64 * word + lane])
+          }
+        }
+      }
+    }
+  }
+}
+instance SlhZenForsSha512N24 = SlhZenForsSha512(24)
+instance SlhZenForsSha512N32 = SlhZenForsSha512(32)
+
 // FORS spends most signing time below its upper levels. A larger tile keeps
 // eight- and sixteen-lane H batches full through more levels. The stack
 // receives four ordered roots per tile, as in the shared tree traversal.
@@ -624,6 +662,13 @@ fun slhZenForsTreeHash(
   if (height < 3u32 || height > 14u32) { return }
   val n = hash.n
   if (n > 32u64 || (n != 16u64 && n != 24u64 && n != 32u64)) { return }
+  var prefix: Array<Secret<U64>, 80> = [0u64; 80]
+  if (!hash.shake && n != 16u64) {
+    var head: Array<U64, 16> = [0u64; 16]
+    Vec<U64, 8>.splat((a.layer.toU64() << 56) | (a.tree >> 8)).store(head, 0)
+    Vec<U64, 8>.splat((a.tree << 56) | (a.kind.toU64() << 48) | (a.keyPair.toU64() << 16)).store(head, 8)
+    z512_prefix8(prefix, hash.sha512, head)
+  }
   val tileHeight = if (height < 8u32) { height } else { 8u32 }
   val low = tileHeight -% 2u32
   val width = 1u64 << (tileHeight & 63u32)
@@ -648,15 +693,21 @@ fun slhZenForsTreeHash(
           slhStoreNode(sig, authOff +% level.toU64() *% n, tile.sub(32u64 * local.toU64(), 32), n)
         }
       }
-      val count = if (parents < 16u64) { parents } else { 16u64 }
-      for (batch in 0u64 until (parents +% 15u64) / 16u64) {
-        if (batch < 8u64) {
-          var block: Array<Secret<U8>, 1024> = [0u8; 1024]
-          block.copyFrom(tile.sub(1024u64 * batch, 1024))
-          val index = (firstChild >> 1) +% (batch.truncU32() << 4)
-          val parent = a.copy(heightOrChain = level +% 1u32, indexOrStep = index)
-          if (slhZenTreeParents(block, hash, parent, index, count)) {
-            tile.sub(512u64 * batch, 512).copyFrom(block.sub(0, 512))
+      if (!hash.shake && n == 24u64) {
+        SlhZenForsSha512N24.reduce(tile, hash.sha512, prefix, firstChild >> 1, level +% 1u32, parents)
+      } else if (!hash.shake && n == 32u64) {
+        SlhZenForsSha512N32.reduce(tile, hash.sha512, prefix, firstChild >> 1, level +% 1u32, parents)
+      } else {
+        val count = if (parents < 16u64) { parents } else { 16u64 }
+        for (batch in 0u64 until (parents +% 15u64) / 16u64) {
+          if (batch < 8u64) {
+            var block: Array<Secret<U8>, 1024> = [0u8; 1024]
+            block.copyFrom(tile.sub(1024u64 * batch, 1024))
+            val index = (firstChild >> 1) +% (batch.truncU32() << 4)
+            val parent = a.copy(heightOrChain = level +% 1u32, indexOrStep = index)
+            if (slhZenTreeParents(block, hash, parent, index, count)) {
+              tile.sub(512u64 * batch, 512).copyFrom(block.sub(0, 512))
+            }
           }
         }
       }

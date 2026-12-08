@@ -177,10 +177,76 @@ fun slhSha256Compress4(st: &mut Array<Secret<U32>, 32>, blk: &Array<Secret<U8>, 
 // The 22-byte compressed address ends halfway through W[5]. These
 // shuffles take the two halves of each big-endian digest word in the order
 // needed by the ARM packed schedule. Vector byte numbering is little-endian.
+// Byte selectors shared by the packed SHA-256 kernels and their scalar laws.
+const SLH_LO_SEL0: U32 = 0
+const SLH_LO_SEL1: U32 = 1
+const SLH_LO_SEL2: U32 = 2
+const SLH_LO_SEL3: U32 = 3
+const SLH_LO_SEL4: U32 = 18
+const SLH_LO_SEL5: U32 = 19
+const SLH_LO_SEL6: U32 = 6
+const SLH_LO_SEL7: U32 = 7
+const SLH_LO_SEL8: U32 = 22
+const SLH_LO_SEL9: U32 = 23
+const SLH_LO_SEL10: U32 = 16
+const SLH_LO_SEL11: U32 = 17
+const SLH_LO_SEL12: U32 = 26
+const SLH_LO_SEL13: U32 = 27
+const SLH_LO_SEL14: U32 = 20
+const SLH_LO_SEL15: U32 = 21
+const SLH_HI16_SEL0: U32 = 14
+const SLH_HI16_SEL1: U32 = 15
+const SLH_HI16_SEL2: U32 = 8
+const SLH_HI16_SEL3: U32 = 9
+const SLH_HI16_SEL4: U32 = 16
+const SLH_HI16_SEL5: U32 = 16
+const SLH_HI16_SEL6: U32 = 12
+const SLH_HI16_SEL7: U32 = 13
+const SLH_HI16_SEL8: U32 = 16
+const SLH_HI16_SEL9: U32 = 16
+const SLH_HI16_SEL10: U32 = 16
+const SLH_HI16_SEL11: U32 = 16
+const SLH_HI16_SEL12: U32 = 16
+const SLH_HI16_SEL13: U32 = 16
+const SLH_HI16_SEL14: U32 = 16
+const SLH_HI16_SEL15: U32 = 16
+const SLH_HI24_SEL0: U32 = 14
+const SLH_HI24_SEL1: U32 = 15
+const SLH_HI24_SEL2: U32 = 8
+const SLH_HI24_SEL3: U32 = 9
+const SLH_HI24_SEL4: U32 = 18
+const SLH_HI24_SEL5: U32 = 19
+const SLH_HI24_SEL6: U32 = 12
+const SLH_HI24_SEL7: U32 = 13
+const SLH_HI24_SEL8: U32 = 22
+const SLH_HI24_SEL9: U32 = 23
+const SLH_HI24_SEL10: U32 = 16
+const SLH_HI24_SEL11: U32 = 17
+const SLH_HI24_SEL12: U32 = 32
+const SLH_HI24_SEL13: U32 = 32
+const SLH_HI24_SEL14: U32 = 20
+const SLH_HI24_SEL15: U32 = 21
+const SLH_HI32_SEL0: U32 = 14
+const SLH_HI32_SEL1: U32 = 15
+const SLH_HI32_SEL2: U32 = 8
+const SLH_HI32_SEL3: U32 = 9
+const SLH_HI32_SEL4: U32 = 18
+const SLH_HI32_SEL5: U32 = 19
+const SLH_HI32_SEL6: U32 = 12
+const SLH_HI32_SEL7: U32 = 13
+const SLH_HI32_SEL8: U32 = 22
+const SLH_HI32_SEL9: U32 = 23
+const SLH_HI32_SEL10: U32 = 16
+const SLH_HI32_SEL11: U32 = 17
+const SLH_HI32_SEL12: U32 = 26
+const SLH_HI32_SEL13: U32 = 27
+const SLH_HI32_SEL14: U32 = 20
+const SLH_HI32_SEL15: U32 = 21
+
 private inline fun slhSha256FirstWords(a: &SlhAddress): Vec<U32, 4> {
-  Vec<U32, 4>((a.layer << 24) | (a.tree >> 40).truncU32(),
-    (a.tree >> 8).truncU32(), (a.tree.truncU32() << 24) | (a.kind << 16) | (a.keyPair >> 16),
-    (a.keyPair << 16) | (a.heightOrChain >> 16))
+  val hi = slhAdrscWord0(a.layer.truncU8(), a.tree)
+  val lo = slhAdrscWord1(a.tree, a.kind.truncU8(), a.keyPair, a.heightOrChain)
+  Vec<U32, 4>((hi >> 32).truncU32(), hi.truncU32(), (lo >> 32).truncU32(), lo.truncU32())
 }
 
 private inline fun slhSha256FunnelLo(
@@ -188,7 +254,11 @@ private inline fun slhSha256FunnelLo(
 ): Secret<Vec<U32, 4>> {
   val a = Vec<U8, 16>.from(addr)
   val d = Vec<U8, 16>.from(digest)
-  Vec<U32, 4>.from(shuffle2(a, d, 0, 1, 2, 3, 18, 19, 6, 7, 22, 23, 16, 17, 26, 27, 20, 21))
+  Vec<U32, 4>.from(shuffle2(a, d,
+      SLH_LO_SEL0, SLH_LO_SEL1, SLH_LO_SEL2, SLH_LO_SEL3,
+      SLH_LO_SEL4, SLH_LO_SEL5, SLH_LO_SEL6, SLH_LO_SEL7,
+      SLH_LO_SEL8, SLH_LO_SEL9, SLH_LO_SEL10, SLH_LO_SEL11,
+      SLH_LO_SEL12, SLH_LO_SEL13, SLH_LO_SEL14, SLH_LO_SEL15))
 }
 
 private inline fun slhSha256FunnelHi(
@@ -197,20 +267,36 @@ private inline fun slhSha256FunnelHi(
   val a = Vec<U8, 16>.from(abcd)
   val e = Vec<U8, 16>.from(efgh)
   if (n == 16u64) {
-    val index = Vec<U8, 16>(14, 15, 8, 9, 16, 16, 12, 13, 16, 16, 16, 16, 16, 16, 16, 16)
+    val index = Vec<U8, 16>(
+      SLH_HI16_SEL0.truncU8(), SLH_HI16_SEL1.truncU8(), SLH_HI16_SEL2.truncU8(), SLH_HI16_SEL3.truncU8(),
+      SLH_HI16_SEL4.truncU8(), SLH_HI16_SEL5.truncU8(), SLH_HI16_SEL6.truncU8(), SLH_HI16_SEL7.truncU8(),
+      SLH_HI16_SEL8.truncU8(), SLH_HI16_SEL9.truncU8(), SLH_HI16_SEL10.truncU8(), SLH_HI16_SEL11.truncU8(),
+      SLH_HI16_SEL12.truncU8(), SLH_HI16_SEL13.truncU8(), SLH_HI16_SEL14.truncU8(), SLH_HI16_SEL15.truncU8())
     Vec<U32, 4>.from(tbl16(a, index)) | Vec<U32, 4>(0, 0x8000, 0, 0)
   } else if (n == 24u64) {
-    val index = Vec<U8, 16>(14, 15, 8, 9, 18, 19, 12, 13, 22, 23, 16, 17, 32, 32, 20, 21)
+    val index = Vec<U8, 16>(
+      SLH_HI24_SEL0.truncU8(), SLH_HI24_SEL1.truncU8(), SLH_HI24_SEL2.truncU8(), SLH_HI24_SEL3.truncU8(),
+      SLH_HI24_SEL4.truncU8(), SLH_HI24_SEL5.truncU8(), SLH_HI24_SEL6.truncU8(), SLH_HI24_SEL7.truncU8(),
+      SLH_HI24_SEL8.truncU8(), SLH_HI24_SEL9.truncU8(), SLH_HI24_SEL10.truncU8(), SLH_HI24_SEL11.truncU8(),
+      SLH_HI24_SEL12.truncU8(), SLH_HI24_SEL13.truncU8(), SLH_HI24_SEL14.truncU8(), SLH_HI24_SEL15.truncU8())
     Vec<U32, 4>.from(lookup32(concat(a, e), index)) | Vec<U32, 4>(0, 0, 0, 0x8000)
   } else {
-    Vec<U32, 4>.from(shuffle2(a, e, 14, 15, 8, 9, 18, 19, 12, 13, 22, 23, 16, 17, 26, 27, 20, 21))
+    Vec<U32, 4>.from(shuffle2(a, e,
+      SLH_HI32_SEL0, SLH_HI32_SEL1, SLH_HI32_SEL2, SLH_HI32_SEL3,
+      SLH_HI32_SEL4, SLH_HI32_SEL5, SLH_HI32_SEL6, SLH_HI32_SEL7,
+      SLH_HI32_SEL8, SLH_HI32_SEL9, SLH_HI32_SEL10, SLH_HI32_SEL11,
+      SLH_HI32_SEL12, SLH_HI32_SEL13, SLH_HI32_SEL14, SLH_HI32_SEL15))
   }
 }
 
 private inline fun slhSha256LastWords(efgh: Secret<Vec<U32, 4>>, n: U64): Secret<Vec<U32, 4>> {
   if (n == 32u64) {
     val e = Vec<U8, 16>.from(efgh)
-    val index = Vec<U8, 16>(14, 15, 8, 9, 16, 16, 12, 13, 16, 16, 16, 16, 16, 16, 16, 16)
+    val index = Vec<U8, 16>(
+      SLH_HI16_SEL0.truncU8(), SLH_HI16_SEL1.truncU8(), SLH_HI16_SEL2.truncU8(), SLH_HI16_SEL3.truncU8(),
+      SLH_HI16_SEL4.truncU8(), SLH_HI16_SEL5.truncU8(), SLH_HI16_SEL6.truncU8(), SLH_HI16_SEL7.truncU8(),
+      SLH_HI16_SEL8.truncU8(), SLH_HI16_SEL9.truncU8(), SLH_HI16_SEL10.truncU8(), SLH_HI16_SEL11.truncU8(),
+      SLH_HI16_SEL12.truncU8(), SLH_HI16_SEL13.truncU8(), SLH_HI16_SEL14.truncU8(), SLH_HI16_SEL15.truncU8())
     Vec<U32, 4>.from(tbl16(e, index)) | Vec<U32, 4>(0, 0x8000, 0, 944)
   } else {
     Vec<U32, 4>(0, 0, 0, (86u32 +% n.truncU32()) << 3)
@@ -555,6 +641,9 @@ fun slhSha256Update(ctx: &mut SlhSha256, input: &Slice<Secret<U8>>) {
   ctx.count[0] = ctx.count[0] +% input.len.toU128()
 }
 
+inline fun slhShaLengthLow(bytes: U128): U64 = (bytes << 3).truncU64()
+inline fun slhShaLengthHigh(bytes: U128): U64 = (bytes >> 61).truncU64()
+
 fun slhSha256Final(ctx: &mut SlhSha256, out: &mut Array<Secret<U8>, 32>) {
   val bytes = ctx.count[0]
   val pos = bytes.truncU64() & 63u64
@@ -566,7 +655,7 @@ fun slhSha256Final(ctx: &mut SlhSha256, out: &mut Array<Secret<U8>, 32>) {
     slhSha256Flush(ctx)
     ctx.block.fill(0u8)
   }
-  ctx.block.storeBe64(56, (bytes << 3).truncU64())
+  ctx.block.storeBe64(56, slhShaLengthLow(bytes))
   slhSha256Flush(ctx)
   for (i in 0u64 until 8) { out.storeBe32(4u64 * i, ctx.state[i]) }
 }
@@ -929,8 +1018,19 @@ fun slhSha512Final(ctx: &mut SlhSha512, out: &mut Array<Secret<U8>, 64>) {
     slhSha512Flush(ctx)
     ctx.block.fill(0u8)
   }
-  ctx.block.storeBe64(112, (bytes >> 61).truncU64())
-  ctx.block.storeBe64(120, (bytes << 3).truncU64())
+  ctx.block.storeBe64(112, slhShaLengthHigh(bytes))
+  ctx.block.storeBe64(120, slhShaLengthLow(bytes))
   slhSha512Flush(ctx)
   for (i in 0u64 until 8) { out.storeBe64(8u64 * i, ctx.state[i]) }
 }
+
+// FIPS 180-4 5.1.1: slhSha256Final (sha2.clvr:567) is exact only below 2^61 bytes. This pins D-2.
+law slh_sha256_length_exact(bytes: U128):
+  bytes >= (1u128 << 61) || slhShaLengthLow(bytes).toU128() == bytes * 8u128
+  proof by bv
+
+// slhSha512Final (sha2.clvr:915): the 128-bit length is exact below 2^64 bytes.
+law slh_sha512_length_exact(bytes: U128):
+  bytes >= (1u128 << 64)
+    || ((slhShaLengthHigh(bytes).toU128() << 64) | slhShaLengthLow(bytes).toU128()) == bytes * 8u128
+  proof by bv

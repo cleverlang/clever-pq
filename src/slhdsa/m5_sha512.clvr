@@ -1,0 +1,175 @@
+package pq
+
+// Two Arm SHA-512 streams fit the vector registers. The address prefix computes
+// the first round pair once per tree. Each parent runs the remaining 39 pairs.
+// W0, W1 of a tweak block: ADRSc bytes 0..15 = layer (1 byte), tree (8), type (1), key pair
+// (4) and the high half of the chain / tree-height word, which is 0 for every FIPS 205 set.
+inline fun slhM5Sha512Head(layer: U32, tree: U64, kind: U32, keyPair: U32): Vec<U64, 2> {
+  Vec<U64, 2>(((layer & 0xff).toU64() << 56) | (tree >> 8),
+    (tree << 56) | ((kind & 0xff).toU64() << 48) | (keyPair.toU64() << 16))
+}
+
+// The six address bytes of W2: the low half of the height word and the tree index.
+inline fun slhM5Sha512Addr(height: U32, index: U32): U64 {
+  ((height & 0xffff).toU64() << 48) | (index.toU64() << 16)
+}
+
+// Consecutive big-endian message words x0, x1, .. placed 6 bytes into a block word, which is
+// where the message of a tweak block starts (byte 22). With a = (x0, x1), b = (x2, x3):
+//   slhM5Sha512Lo(a)     = (x0 >> 48, x0 << 16 | x1 >> 48)
+//   slhM5Sha512Mid(a, b) = (x1 << 16 | x2 >> 48, x2 << 16 | x3 >> 48)
+//   slhM5Sha512Hi(a)     = (x1 << 16, 0)
+// Byte numbering of the shuffles is little-endian within each word.
+inline fun slhM5Sha512Lo(a: Secret<Vec<U64, 2>>): Secret<Vec<U64, 2>> {
+  Vec<U64, 2>.from(tbl16(Vec<U8, 16>.from(a),
+    Vec<U8, 16>(6, 7, 16, 16, 16, 16, 16, 16, 14, 15, 0, 1, 2, 3, 4, 5)))
+}
+
+inline fun slhM5Sha512Mid(a: Secret<Vec<U64, 2>>, b: Secret<Vec<U64, 2>>): Secret<Vec<U64, 2>> {
+  Vec<U64, 2>.from(shuffle2(Vec<U8, 16>.from(a), Vec<U8, 16>.from(b),
+    22, 23, 8, 9, 10, 11, 12, 13, 30, 31, 16, 17, 18, 19, 20, 21))
+}
+
+inline fun slhM5Sha512Hi(a: Secret<Vec<U64, 2>>): Secret<Vec<U64, 2>> {
+  Vec<U64, 2>.from(tbl16(Vec<U8, 16>.from(a),
+    Vec<U8, 16>(16, 16, 8, 9, 10, 11, 12, 13, 16, 16, 16, 16, 16, 16, 16, 16)))
+}
+
+// Schedule vectors 1..7 (W2..W15) of the H block for children l = (lA, lB), r = (rA, rB),
+// each the four big-endian words of a 32-byte node slot, of which n / 8 are the node.
+// The message words are l0 l1 l2 r0 r1 r2 for n = 24 and l0..l3 r0..r3 for n = 32.
+inline fun slhM5Sha512W1(lA: Secret<Vec<U64, 2>>, addr: U64): Secret<Vec<U64, 2>> {
+  slhM5Sha512Lo(lA) | Vec<U64, 2>(addr, 0)
+}
+
+inline fun slhM5Sha512W2(
+  n: U64, lA: Secret<Vec<U64, 2>>, lB: Secret<Vec<U64, 2>>, rA: Secret<Vec<U64, 2>>
+): Secret<Vec<U64, 2>> {
+  if (n == 24) { slhM5Sha512Mid(lA, shuffle2(lB, rA, 0, 2)) } else { slhM5Sha512Mid(lA, lB) }
+}
+
+inline fun slhM5Sha512W3(
+  n: U64, lB: Secret<Vec<U64, 2>>, rA: Secret<Vec<U64, 2>>, rB: Secret<Vec<U64, 2>>
+): Secret<Vec<U64, 2>> {
+  if (n == 24) { slhM5Sha512Mid(shuffle2(lB, rA, 0, 2), shuffle2(rA, rB, 1, 2)) }
+  else { slhM5Sha512Mid(lB, rA) }
+}
+
+inline fun slhM5Sha512W4(
+  n: U64, rA: Secret<Vec<U64, 2>>, rB: Secret<Vec<U64, 2>>
+): Secret<Vec<U64, 2>> {
+  if (n == 24) { slhM5Sha512Hi(shuffle2(rA, rB, 1, 2)) | Vec<U64, 2>(0x8000, 0) }
+  else { slhM5Sha512Mid(rA, rB) }
+}
+
+inline fun slhM5Sha512W5(n: U64, rB: Secret<Vec<U64, 2>>): Secret<Vec<U64, 2>> {
+  if (n == 24) { Vec<U64, 2>.splat(0) } else { slhM5Sha512Hi(rB) | Vec<U64, 2>(0x8000, 0) }
+}
+
+// The state after rounds 0 and 1 of one (layer, tree, type, key pair): `p` = ab, cd, ef, gh
+// (8 words) from the PK.seed midstate, then W0, W1 (2 words), which the message schedule
+// still needs. One per XMSS tree (type TREE, key pair 0) and per FORS instance (FORS_TREE).
+fun slhM5Sha512Prefix(
+  p: &mut Array<Secret<U64>, 10>, mid: &Array<Secret<U64>, 8>,
+  layer: U32, tree: U64, kind: U32, keyPair: U32
+) {
+  val head: Secret<Vec<U64, 2>> = slhM5Sha512Head(layer, tree, kind, keyPair)
+  val (ab, cd, ef, gh) = sha512Rounds2(Vec<U64, 2>.load(mid, 0), Vec<U64, 2>.load(mid, 2),
+    Vec<U64, 2>.load(mid, 4), Vec<U64, 2>.load(mid, 6), head +% Vec<U64, 2>.load(SLH_SHA512_K, 0))
+  ab.store(p, 0)
+  cd.store(p, 2)
+  ef.store(p, 4)
+  gh.store(p, 6)
+  head.store(p, 8)
+}
+
+module SlhM5Sha512(N: U64) {
+  const S: U64 = 2
+  const WS: U64 = 8 * S
+  const HBITS: U64 = 8 * (128 + 22 + 2 * N)
+  const TILE: U64 = 1024
+  const MAXPARENTS: U64 = 16
+
+  // Read both pairs before writing their parents over the input tile.
+  fun reduceLevel(
+    tile: &mut Array<Secret<U8>, TILE>, mid: &Array<Secret<U64>, 8>, p: &Array<Secret<U64>, 10>,
+    parents: U64, height: U32, first: U32
+  ) {
+    if (parents > MAXPARENTS) { return }
+    val midAB = Vec<U64, 2>.load(mid, 0)
+    val midCD = Vec<U64, 2>.load(mid, 2)
+    val pAB = Vec<U64, 2>.load(p, 0)
+    val pCD = Vec<U64, 2>.load(p, 2)
+    val pEF = Vec<U64, 2>.load(p, 4)
+    val pGH = Vec<U64, 2>.load(p, 6)
+    val pW = Vec<U64, 2>.load(p, 8)
+    val zero: Secret<Vec<U64, 2>> = Vec<U64, 2>.splat(0)
+    val last: Secret<Vec<U64, 2>> = Vec<U64, 2>(0, HBITS)
+    var ab: Array<Secret<Vec<U64, 2>>, S> = [Vec<U64, 2>.splat(0); S]
+    var cd: Array<Secret<Vec<U64, 2>>, S> = [Vec<U64, 2>.splat(0); S]
+    var ef: Array<Secret<Vec<U64, 2>>, S> = [Vec<U64, 2>.splat(0); S]
+    var gh: Array<Secret<Vec<U64, 2>>, S> = [Vec<U64, 2>.splat(0); S]
+    var w: Array<Secret<Vec<U64, 2>>, WS> = [Vec<U64, 2>.splat(0); WS]
+    for (g in 0u64 until (parents + S - 1) / S) {
+      if (g < MAXPARENTS / S) {
+        for (s in 0u64 until S) {
+          val i = g * S + s
+          val lA = Vec<U64, 2>.loadBe(tile, 64 * i)
+          val lB = Vec<U64, 2>.loadBe(tile, 64 * i + 16)
+          val rA = Vec<U64, 2>.loadBe(tile, 64 * i + 32)
+          val rB = Vec<U64, 2>.loadBe(tile, 64 * i + 48)
+          val w1 = slhM5Sha512W1(lA, slhM5Sha512Addr(height, first +% i.truncU32()))
+          val w4 = slhM5Sha512W4(N, rA, rB)
+          val w5 = slhM5Sha512W5(N, rB)
+          ab[s] = pAB; cd[s] = pCD; ef[s] = pEF; gh[s] = pGH
+          w[8 * s] = sha512Sched2(pW, w1, w4, w5, last)
+          w[8 * s + 1] = w1
+          w[8 * s + 2] = slhM5Sha512W2(N, lA, lB, rA)
+          w[8 * s + 3] = slhM5Sha512W3(N, lB, rA, rB)
+          w[8 * s + 4] = w4; w[8 * s + 5] = w5
+          w[8 * s + 6] = zero; w[8 * s + 7] = last
+        }
+        for (i in 1u64 until 8) {
+          val k = Vec<U64, 2>.load(SLH_SHA512_K, 2 * i)
+          for (s in 0u64 until S) {
+            val (a, c, e, g2) = sha512Rounds2(ab[s], cd[s], ef[s], gh[s], w[8 * s + i] +% k)
+            ab[s] = a; cd[s] = c; ef[s] = e; gh[s] = g2
+            w[8 * s + i] = sha512Sched2(w[8 * s + i], w[8 * s + ((i + 1) & 7)],
+              w[8 * s + ((i + 4) & 7)], w[8 * s + ((i + 5) & 7)], w[8 * s + ((i + 7) & 7)])
+          }
+        }
+        for (t in 1u64 until 4) {
+          for (i in 0u64 until 8) {
+            val k = Vec<U64, 2>.load(SLH_SHA512_K, 16 * t + 2 * i)
+            for (s in 0u64 until S) {
+              val (a, c, e, g2) = sha512Rounds2(ab[s], cd[s], ef[s], gh[s], w[8 * s + i] +% k)
+              ab[s] = a; cd[s] = c; ef[s] = e; gh[s] = g2
+              w[8 * s + i] = sha512Sched2(w[8 * s + i], w[8 * s + ((i + 1) & 7)],
+                w[8 * s + ((i + 4) & 7)], w[8 * s + ((i + 5) & 7)], w[8 * s + ((i + 7) & 7)])
+            }
+          }
+        }
+        for (i in 0u64 until 8) {
+          val k = Vec<U64, 2>.load(SLH_SHA512_K, 64 + 2 * i)
+          for (s in 0u64 until S) {
+            val (a, c, e, g2) = sha512Rounds2(ab[s], cd[s], ef[s], gh[s], w[8 * s + i] +% k)
+            ab[s] = a; cd[s] = c; ef[s] = e; gh[s] = g2
+          }
+        }
+        for (s in 0u64 until S) {
+          val i = g * S + s
+          (ab[s] +% midAB).storeBe(tile, 32 * i)
+          if (N == 24) {
+            ((cd[s] +% midCD) & Vec<U64, 2>(0xffffffffffffffff, 0)).storeBe(tile, 32 * i + 16)
+          } else {
+            (cd[s] +% midCD).storeBe(tile, 32 * i + 16)
+          }
+        }
+      }
+    }
+  }
+
+}
+
+instance SlhM5Sha512N24 = SlhM5Sha512(24)
+instance SlhM5Sha512N32 = SlhM5Sha512(32)

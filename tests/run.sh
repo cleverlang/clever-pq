@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
 # Full verification gate for clever-pq:
-#  1. Obligations: clever check; 13 Clever kernel laws; 199+ standalone Lean 4 kernel theorems
-#     (0 sorry/axiom/admit/native_decide); 31/31 @noabort(strict) exports matching tests/noabort.expect;
-#     0 trap sites (C & Wasm); 0 __builtin_trap in dist/clever_pq.c; 0 reachable trap checks in
-#     dist/clever_pq.wasm (direct) and dist/clever_pq.llvm.wasm (LLVM SIMD128); 0 `unsafe` in src/.
-#  2. Secrets: clever secrets passes; declassify list matches tests/declassify.expect.
-#  3. NIST ACVP KATs: 640 official FIPS 203 & FIPS 204 vectors (1,085 assertions) at -O3 -mcpu=native
-#     AND under ASan/UBSan (-O1 -fsanitize=address,undefined).
-#  4. Differential fuzzing under ASan/UBSan vs OpenSSL 4.1.0, liboqs 0.16.0, RustCrypto
-#     (ml-kem 0.3.4 / ml-dsa 0.1.2), and Cryspen libcrux-ml-kem 0.0.11.
-#  5. WebAssembly verification (--no-maglev) on BOTH dist/clever_pq.wasm and dist/clever_pq.llvm.wasm.
-#  6. dist/ reproducibility: tools/dist.sh regenerates all 4 dist/ artifacts byte-for-byte.
+# Covers Clever and Lean proofs, trap and declassification audits, reproducible
+# release artifacts, ACVP vectors, signer fault checks and differential fuzzing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${CLEVER_PQ_HEAVY_LOCKED:-} != 1 ]]; then
@@ -24,6 +15,11 @@ OUT=out/gate
 mkdir -p "$OUT"
 OSSL_PREFIX=${OSSL_PREFIX:-/opt/homebrew/opt/openssl@4}
 OQS_PREFIX=${OQS_PREFIX:-/opt/homebrew/opt/liboqs}
+FASTSLHDSA_PREFIX=${FASTSLHDSA_PREFIX:-../fastslhdsa/zig-out}
+RUST_ORACLE=bench/rust/target/release/librust_pq.a
+SLH_VECTORS=tests/vectors/slhdsa
+native_flag=-march=native
+case "$(uname -m)" in arm64|aarch64) native_flag=-mcpu=native ;; esac
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo "== $*"; }
@@ -33,7 +29,8 @@ $C check src/api.clvr > /dev/null
 unsafe_hits=$(awk '{ sub(/\/\/.*/, ""); if (/(^|[^[:alnum:]_])unsafe([^[:alnum:]_]|$)/) print FILENAME ":" FNR ":" $0 }' $(find src -name '*.clvr' | sort))
 [[ -z $unsafe_hits ]] || fail "unsafe found in src/: $unsafe_hits"
 
-for f in src/keccak/keccak.clvr src/mlkem/mlkem_arith.clvr src/mldsa/mldsa_arith.clvr; do
+for f in src/keccak/keccak.clvr src/mlkem/mlkem_arith.clvr src/mldsa/mldsa_arith.clvr src/slhdsa/*.clvr; do
+  grep -q '^law ' "$f" || continue
   tools/heavy.sh tools/prove.sh "$f" "$OUT/$(basename "$f" .clvr).proofs.json" > "$OUT/prove.log" 2>&1 \
     || { cat "$OUT/prove.log"; fail "clever prove $f"; }
   if grep -Eq '^(FAILED|failed|unproven)' "$OUT/prove.log"; then cat "$OUT/prove.log"; fail "unproven law in $f"; fi
@@ -42,9 +39,12 @@ done
 
 tools/heavy.sh tools/prove.sh src/api.clvr "$OUT/api.proofs.json" > "$OUT/api_prove.log" 2>&1 \
   || { cat "$OUT/api_prove.log"; fail "clever prove src/api.clvr"; }
-grep '^noabort' "$OUT/api_prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
+awk '/^noabort / && $2 !~ /::/ { $1=$1; print }' "$OUT/api_prove.log" | diff -u tests/noabort.expect - \
   || fail "@noabort obligations differ from tests/noabort.expect"
-echo "   $(wc -l < tests/noabort.expect | tr -d ' ')/31 exports @noabort(strict)"
+export_count=$(grep -c '^export fun ' src/api.clvr)
+pinned_count=$(wc -l < tests/noabort.expect | tr -d ' ')
+[[ $export_count == "$pinned_count" ]] || fail "untracked @noabort export"
+echo "   $pinned_count/$export_count exports @noabort(strict)"
 
 for target in c wasm; do
   sites=$(python3 -I tools/sites.py src/api.clvr --target "$target")
@@ -78,24 +78,47 @@ python3 -I tools/wasm_traps.py dist/clever_pq.llvm.wasm > "$OUT/traps_llvm.log" 
   || { cat "$OUT/traps_llvm.log"; fail "reachable trap in dist/clever_pq.llvm.wasm"; }
 echo "   dist/ current; 0 C traps; 0 reachable trap checks in both Wasm modules"
 
-step "4. NIST ACVP FIPS 203 & FIPS 204 KATs (640 vectors, -O3 + ASan/UBSan)"
-bash -euo pipefail -c "
-  clang -O3 -mcpu=native -w -I dist tests/c/test_acvp.c dist/clever_pq.c -o $OUT/test_acvp
-  $OUT/test_acvp | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
-  clang -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -w -I dist tests/c/test_acvp.c dist/clever_pq.c -o $OUT/test_acvp_asan
-  $OUT/test_acvp_asan | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
-"
+step "4. native ML-KEM, ML-DSA and SLH-DSA ACVP and signer fault tests"
+[[ -f $SLH_VECTORS/sha2_128s_keygen.vec ]] ||
+  fail "SLH-DSA vectors missing. Run tools/import_slhdsa_acvp.py <fastslhdsa>/vectors/acvp"
+native=(-O3 "$native_flag")
+sanitized=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+for mode in native sanitized; do
+  flags=("${native[@]}")
+  if [[ $mode == sanitized ]]; then flags=("${sanitized[@]}"); fi
+  if [[ $mode == native ]]; then
+    clang "${flags[@]}" -w -S dist/clever_pq.c -o "$OUT/pq-native.s"
+    python3 -I tools/check_slhdsa_twins.py "$OUT/pq-native.s"
+    clang "$native_flag" -c "$OUT/pq-native.s" -o "$OUT/pq-native.o"
+  else
+    clang "${flags[@]}" -w -c dist/clever_pq.c -o "$OUT/pq-$mode.o"
+  fi
+  for test in test_acvp test_slhdsa_acvp test_slhdsa_fault; do
+    clang "${flags[@]}" -pthread -I dist "tests/c/$test.c" "$OUT/pq-$mode.o" -o "$OUT/$test-$mode"
+  done
+  "$OUT/test_acvp-$mode" | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
+  if [[ $mode == native ]]; then
+    "$OUT/test_slhdsa_acvp-$mode" | grep -Fx 'SLH-DSA ACVP SUMMARY: 2784 assertions passed, 0 failed'
+  else
+    "$OUT/test_slhdsa_acvp-$mode" --quick
+  fi
+  "$OUT/test_slhdsa_fault-$mode"
+done
 
-step "5. ASan/UBSan differential fuzzing vs OpenSSL 4.1.0, liboqs 0.16.0, RustCrypto & libcrux"
-bash -euo pipefail -c "
-  clang -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -w \
-    -I dist -I bench/rust -I $OSSL_PREFIX/include -I $OQS_PREFIX/include \
-    tests/c/fuzz_diff.c dist/clever_pq.c bench/rust/target/release/librust_pq.a \
-    -L$OSSL_PREFIX/lib -lcrypto -L$OQS_PREFIX/lib -loqs \
-    -Wl,-rpath,$OSSL_PREFIX/lib -Wl,-rpath,$OQS_PREFIX/lib \
-    -o $OUT/fuzz_diff_asan
-  $OUT/fuzz_diff_asan 300 60
-"
+step "5. ASan/UBSan differential fuzzing"
+if [[ ! -f $RUST_ORACLE ]]; then tools/heavy.sh bench/rust/build.sh; fi
+clang "${sanitized[@]}" -w -I dist -I bench/rust -I "$OSSL_PREFIX/include" -I "$OQS_PREFIX/include" \
+  tests/c/fuzz_diff.c "$OUT/pq-sanitized.o" "$RUST_ORACLE" \
+  -L"$OSSL_PREFIX/lib" -lcrypto -L"$OQS_PREFIX/lib" -loqs \
+  -Wl,-rpath,"$OSSL_PREFIX/lib" -Wl,-rpath,"$OQS_PREFIX/lib" -o "$OUT/fuzz_diff_asan"
+"$OUT/fuzz_diff_asan" 300 60
+
+[[ -f $FASTSLHDSA_PREFIX/lib/libfastslhdsa.a ]] ||
+  fail "set FASTSLHDSA_PREFIX to the fastslhdsa Zig install prefix for the SLH-DSA differential oracle"
+clang "${sanitized[@]}" -I dist -I "$FASTSLHDSA_PREFIX/include" -I "$OSSL_PREFIX/include" \
+  tests/c/fuzz_slhdsa.c "$OUT/pq-sanitized.o" "$FASTSLHDSA_PREFIX/lib/libfastslhdsa.a" \
+  -L"$OSSL_PREFIX/lib" -Wl,-rpath,"$OSSL_PREFIX/lib" -lcrypto -o "$OUT/fuzz_slhdsa_asan"
+"$OUT/fuzz_slhdsa_asan" 300 1
 
 step "6. WebAssembly verification (--no-maglev, both Wasm modules)"
 for wasm in dist/clever_pq.wasm dist/clever_pq.llvm.wasm; do
@@ -103,6 +126,10 @@ for wasm in dist/clever_pq.wasm dist/clever_pq.llvm.wasm; do
   node --no-maglev tests/wasm/test_wasm.mjs "$wasm" | tee "$wasm_log"
   grep -Fxq "WASM ACVP ($wasm): 1085 passed, 0 failed" "$wasm_log" ||
     fail "unexpected ACVP assertion count on $wasm"
+  slh_log="$OUT/$(basename "$wasm").slhdsa.log"
+  node --no-maglev tests/wasm/test_slhdsa_wasm.mjs "$wasm" | tee "$slh_log"
+  grep -Fxq "WASM SLH-DSA ACVP ($wasm): 1248 passed, 0 failed" "$slh_log" ||
+    fail "unexpected SLH-DSA assertion count on $wasm"
 done
 
 echo "ALL GATE CHECKS PASSED!"

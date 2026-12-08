@@ -5,8 +5,8 @@
  *   O=/opt/homebrew/opt/openssl@4
  *   clang -O1 -g -mcpu=native -fsanitize=address,undefined \
  *     -fno-sanitize-recover=all -fno-omit-frame-pointer \
- *     -Iout/slh_bench -I"$F/include" -I"$O/include" \
- *     tests/c/fuzz_slhdsa.c out/slh_bench/slhdsa.c "$F/lib/libfastslhdsa.a" \
+ *     -Idist -I"$F/include" -I"$O/include" \
+ *     tests/c/fuzz_slhdsa.c dist/clever_pq.c "$F/lib/libfastslhdsa.a" \
  *     -L"$O/lib" -Wl,-rpath,"$O/lib" -lcrypto -o out/slh_bench/fuzz_slhdsa
  *   out/slh_bench/fuzz_slhdsa [seed [rounds [SLH-DSA-parameter-set]]]
  *
@@ -29,7 +29,10 @@
 #include <openssl/params.h>
 
 #include "fastslhdsa.h"
-#include "slhdsa.h"
+#ifndef CLEVER_PQ_HEADER
+#define CLEVER_PQ_HEADER "clever_pq.h"
+#endif
+#include CLEVER_PQ_HEADER
 
 #if !defined(__APPLE__)
 #error This harness shares hedged opt_rand via the Darwin fastslhdsa archive's getentropy call.

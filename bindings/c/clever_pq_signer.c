@@ -30,14 +30,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_THREADS = 18, MAX_N = 32, PLAN_BYTES = 96 };
+enum { MAX_THREADS = 18, MAX_N = 32, PLAN_BYTES = 96, DIGEST_BYTES = 64 };
 #if defined(__APPLE__) && defined(__aarch64__)
 enum { CACHE_LINE = 128 };
 #else
 enum { CACHE_LINE = 64 };
 #endif
 
-enum Batch { CACHE_TREES, CACHE_LINKS, SIGN_TREES, SIGN_WOTS };
+enum Batch { CACHE_TREES, CACHE_LINKS, SIGN_TREES, SIGN_WOTS, SIGN_VERIFY };
 
 typedef struct {
   unsigned n, d, h, a, k;
@@ -65,7 +65,7 @@ typedef struct {
 struct Signer {
   Layout l;
   uint8_t set, layers, sk[4 * MAX_N], deterministic_rand[MAX_N];
-  uint8_t *cache, *plan, *fors, *xmss, *inputs, *stage;
+  uint8_t *cache, *plan, *fors, *xmss, *inputs, *stage, *digest, *diffs;
   pthread_mutex_t request, pool;
   pthread_cond_t work, done;
   pthread_t workers[MAX_THREADS - 1];
@@ -121,7 +121,8 @@ static bool layout(uint8_t set, unsigned layers, Layout *l) {
   l->ht_offset = n + p->k * (1 + p->a) * n;
   l->layer_bytes = l->wots_bytes + p->h * n;
   l->sig_bytes = l->ht_offset + p->d * l->layer_bytes;
-  l->work_bytes = PLAN_BYTES + l->fors_bytes + l->xmss_bytes + l->inputs_bytes + l->sig_bytes;
+  l->work_bytes = PLAN_BYTES + l->fors_bytes + l->xmss_bytes + l->inputs_bytes + l->sig_bytes
+                  + DIGEST_BYTES + p->d + 1;
   /* Only trusted shapes enter these products: <=513 trees of <=32736 bytes,
    * 512 links of <=2144 bytes, 560 FORS and 352 XMSS rows of <=416 bytes. */
   _Static_assert(SIZE_MAX >= UINT32_MAX, "SLH-DSA requires at least 32-bit size_t");
@@ -158,20 +159,32 @@ static bool run_job(Signer *s, enum Batch batch, unsigned id) {
     return slhdsa_xmss_job(s->set, 1, s->sk, 4 * n, s->plan, PLAN_BYTES, id, 0,
                            s->inputs + id * n, n, s->stage + l->ht_offset + id * l->layer_bytes,
                            l->wots_bytes);
-  if (id < l->fors_jobs)
-    return slhdsa_fors_job(s->set, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->fparts,
-                           id % l->fparts, s->fors + id * l->fors_row, l->fors_row);
+  if (batch == SIGN_VERIFY)
+    return slhdsa_verify_slot(s->set, id, s->sk, 4 * n, s->digest,
+                             s->stage, l->sig_bytes, s->inputs, l->inputs_bytes, s->diffs + id);
+  const bool twin = (id & 1) != 0;
+  id /= 2;
+  if (id < l->fors_jobs) {
+    uint8_t *row = s->fors + id * l->fors_row;
+    return slhdsa_fors_tree_job(s->set, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->fparts,
+                                id % l->fparts, twin, row + (twin ? n : 0), n,
+                                row + 2 * n, twin ? 0 : l->fors_row - 2 * n);
+  }
   id -= l->fors_jobs;
-  return slhdsa_xmss_job(s->set, 0, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->xparts,
-                         id % l->xparts, &empty_input, 0, s->xmss + id * l->xmss_row, l->xmss_row);
+  uint8_t *row = s->xmss + id * l->xmss_row;
+  return slhdsa_xmss_tree_job(s->set, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->xparts,
+                              id % l->xparts, twin, row + (twin ? n : 0), n,
+                              row + 2 * n, twin ? 0 : l->xmss_row - 2 * n);
 }
 
 #ifdef CLEVER_SLHDSA_BENCH_PROFILE
 static bool profiled_job(Signer *s, enum Batch batch, unsigned id) {
-  if (batch != SIGN_TREES && batch != SIGN_WOTS) return run_job(s, batch, id);
+  if (batch != SIGN_TREES && batch != SIGN_WOTS && batch != SIGN_VERIFY)
+    return run_job(s, batch, id);
   enum SlhBenchJob kind = batch == SIGN_WOTS ? SLH_WOTS :
-                          id < s->l.fors_jobs ? SLH_FORS : SLH_XMSS;
-  unsigned slot = kind == SLH_XMSS ? id - s->l.fors_jobs : id;
+                          batch == SIGN_VERIFY ? SLH_VERIFY :
+                          id < 2 * s->l.fors_jobs ? SLH_FORS : SLH_XMSS;
+  unsigned slot = kind == SLH_XMSS ? id - 2 * s->l.fors_jobs : id;
   slh_bench_job(kind, slot, true);
   bool ok = run_job(s, batch, id);
   slh_bench_job(kind, slot, false);
@@ -368,6 +381,8 @@ int clever_slhdsa_signer_new(Signer **out, uint8_t set, const uint8_t *sk, size_
   s->xmss = s->fors + l.fors_bytes;
   s->inputs = s->xmss + l.xmss_bytes;
   s->stage = s->inputs + l.inputs_bytes;
+  s->digest = s->stage + l.sig_bytes;
+  s->diffs = s->digest + DIGEST_BYTES;
   memcpy(s->sk, sk, sk_len);
   atomic_init(&s->generation, 1);
   atomic_init(&s->available, 0);
@@ -422,7 +437,7 @@ static bool sign_request(Signer *s, const uint8_t *msg, size_t msg_len, const ui
                       addrnd, n, s->plan, PLAN_BYTES)) return false;
 
   SLH_MARK(SLH_TREES_BEGIN);
-  if (!dispatch(s, SIGN_TREES, l->fors_jobs + l->xmss_jobs)) return false;
+  if (!dispatch(s, SIGN_TREES, 2 * (l->fors_jobs + l->xmss_jobs))) return false;
   SLH_MARK(SLH_REDUCE_BEGIN);
   if (!slhdsa_join_hardened(s->set, 0, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
                             addrnd, n, s->plan, PLAN_BYTES, s->fors, l->fors_bytes,
@@ -431,10 +446,20 @@ static bool sign_request(Signer *s, const uint8_t *msg, size_t msg_len, const ui
   SLH_MARK(SLH_WOTS_BEGIN);
   if (!dispatch(s, SIGN_WOTS, l->wots_jobs)) return false;
   SLH_MARK(SLH_RELEASE_BEGIN);
-  bool ok = slhdsa_join_hardened(s->set, 1, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
-                                 addrnd, n, s->plan, PLAN_BYTES, &empty_input, 0, &empty_input, 0,
-                                 &empty_input, 0, &unused_input, 0, s->stage, l->sig_bytes,
-                                 sig, l->sig_bytes);
+  bool ok;
+  if (!s->started) {
+    ok = slhdsa_join_hardened(s->set, 1, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
+                             addrnd, n, s->plan, PLAN_BYTES, &empty_input, 0, &empty_input, 0,
+                             &empty_input, 0, &unused_input, 0, s->stage, l->sig_bytes,
+                             sig, l->sig_bytes);
+  } else {
+    const unsigned slots = l->shape->d + 1;
+    memset(s->diffs, 1, slots);
+    ok = slhdsa_verify_prepare(s->set, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
+                               addrnd, n, s->plan, PLAN_BYTES, s->stage, l->sig_bytes, s->digest)
+      && dispatch(s, SIGN_VERIFY, slots)
+      && slhdsa_release(s->set, s->diffs, slots, s->stage, l->sig_bytes, sig, l->sig_bytes);
+  }
   SLH_MARK(SLH_RELEASE_END);
   return ok;
 }
@@ -459,7 +484,10 @@ int clever_slhdsa_signer_sign(Signer *s, const uint8_t *msg, size_t msg_len,
         overlaps(written, sizeof *written, in[i].ptr, in[i].len)) return CLEVER_SLHDSA_BAD_ARGUMENT;
   }
   *written = 0;
-  if (ctx_len > 255 || (addrnd && addrnd_len != n)) return CLEVER_SLHDSA_BAD_ARGUMENT;
+  if (ctx_len > 255 || (addrnd && addrnd_len != n)) {
+    wipe(sig, capacity < l->sig_bytes ? capacity : l->sig_bytes);
+    return CLEVER_SLHDSA_BAD_ARGUMENT;
+  }
   if (capacity < l->sig_bytes) {
     wipe(sig, capacity);
     return CLEVER_SLHDSA_BAD_ARGUMENT;

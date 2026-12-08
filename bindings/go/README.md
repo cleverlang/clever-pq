@@ -58,9 +58,7 @@ Without make, run `go clean -cache` after `dist/clever_pq.c` changes.
 ## Testing
 
 ```sh
-make test CLEVER_PQ_C=../../out/slh_bench/slhdsa.c   # SLH-DSA (today: standalone source)
-make test                                            # ML-KEM + ML-DSA from dist
-go test ./...                                        # everything, once dist exports SLH-DSA
+go test ./...  # SLH-DSA, ML-KEM and ML-DSA
 ```
 
 The tests cover all 12 SLH-DSA sets in parallel subtests:

@@ -62,8 +62,7 @@ tested under Node, Deno and Bun, but not yet in a real browser.
 ## Testing
 
 ```sh
-CLEVER_PQ_WASM=/tmp/slhdsa_wasm_probe.llvm.wasm npm test   # SLH-DSA (standalone Wasm build)
-npm test                                                   # ML-KEM + ML-DSA from dist
+node --test  # SLH-DSA, ML-KEM and ML-DSA
 ```
 
 `npm test` runs `node --test "test/*.test.mjs"`, and the test files run in parallel processes.

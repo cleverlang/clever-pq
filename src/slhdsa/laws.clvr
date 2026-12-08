@@ -52,10 +52,7 @@ law slh_sha512_small_sigma1(x: U64):
   hwSha512SmallSigma1(x) == (((x >> 19) | (x << 45)) ^ ((x >> 61) | (x << 3)) ^ (x >> 6))
   proof by bv
 
-// The word kernel admits scalar operations. For the private SIMD routines and
-// array algorithms below, the implementation sides transcribe their word or
-// byte operations. The spec sides load big-endian bytes or accumulate digits.
-
+// The scalar implementations and byte selector tables are shared with the kernels.
 // Read a byte from a big-endian integer, numbering from its most significant
 // byte. The cast in the U32 variant preserves the byte numbering of a word.
 private fun slhLawBeByte64(x: U64, i: U32): U8 = (x >> ((7u32 - i) * 8u32)).truncU8()
@@ -91,18 +88,9 @@ private fun slhLawAdrscWords(layer: U8, tree: U64, kind: U8, kp: U32, hc: U32, i
   val i1 = slhLawBeByte32(idx, 1)
   val i2 = slhLawBeByte32(idx, 2)
   val i3 = slhLawBeByte32(idx, 3)
-  // slhSha256FirstWords and the address lanes passed to slhSha256FunnelLo.
-  ((layer.toU32() << 24) | (tree >> 40).truncU32()) == slhLawLoad32(layer, t0, t1, t2)
-    && (tree >> 8).truncU32() == slhLawLoad32(t3, t4, t5, t6)
-    && ((tree.truncU32() << 24) | (kind.toU32() << 16) | (kp >> 16)) == slhLawLoad32(t7, kind, k0, k1)
-    && ((kp << 16) | (hc >> 16)) == slhLawLoad32(k2, k3, h0, h1)
-    && ((hc << 16) | (idx >> 16)) == slhLawLoad32(h2, h3, i0, i1)
-    && (idx << 16) == slhLawLoad32(i2, i3, 0, 0)
-    // slhSha512Tweak4, with the low payload half-word set to zero.
-    && ((layer.toU64() << 56) | (tree >> 8)) == slhLawLoad64(layer, t0, t1, t2, t3, t4, t5, t6)
-    && ((tree << 56) | (kind.toU64() << 48) | (kp.toU64() << 16) | (hc.toU64() >> 16))
-      == slhLawLoad64(t7, kind, k0, k1, k2, k3, h0, h1)
-    && ((hc.toU64() << 48) | (idx.toU64() << 16)) == slhLawLoad64(h2, h3, i0, i1, i2, i3, 0, 0)
+  slhAdrscWord0(layer, tree) == slhLawLoad64(layer, t0, t1, t2, t3, t4, t5, t6)
+    && slhAdrscWord1(tree, kind, kp, hc) == slhLawLoad64(t7, kind, k0, k1, k2, k3, h0, h1)
+    && slhAdrscWord2(hc, idx) == slhLawLoad64(h2, h3, i0, i1, i2, i3, 0, 0)
 }
 
 law slh_adrsc_projection(layer: U8, tree: U64, kind: U8, kp: U32, hc: U32, idx: U32):
@@ -135,11 +123,11 @@ private fun slhLawCross32(x: U32, y: U32): U32 =
 private fun slhLawSha256Lo(hc: U32, idx: U32, d0: U32, d1: U32, d2: U32, d3: U32): Bool {
   val a = slhLawLanes((hc << 16) | (idx >> 16), idx << 16, 0, 0)
   val d = slhLawLanes(d0, d1, d2, d3)
-  slhLawShuffleLane(a, d, 0, 1, 2, 3)
+  slhLawShuffleLane(a, d, SLH_LO_SEL0, SLH_LO_SEL1, SLH_LO_SEL2, SLH_LO_SEL3)
       == slhLawLoad32(slhLawBeByte32(hc, 2), slhLawBeByte32(hc, 3), slhLawBeByte32(idx, 0), slhLawBeByte32(idx, 1))
-    && slhLawShuffleLane(a, d, 18, 19, 6, 7) == slhLawCross32(idx, d0)
-    && slhLawShuffleLane(a, d, 22, 23, 16, 17) == slhLawCross32(d0, d1)
-    && slhLawShuffleLane(a, d, 26, 27, 20, 21) == slhLawCross32(d1, d2)
+    && slhLawShuffleLane(a, d, SLH_LO_SEL4, SLH_LO_SEL5, SLH_LO_SEL6, SLH_LO_SEL7) == slhLawCross32(idx, d0)
+    && slhLawShuffleLane(a, d, SLH_LO_SEL8, SLH_LO_SEL9, SLH_LO_SEL10, SLH_LO_SEL11) == slhLawCross32(d0, d1)
+    && slhLawShuffleLane(a, d, SLH_LO_SEL12, SLH_LO_SEL13, SLH_LO_SEL14, SLH_LO_SEL15) == slhLawCross32(d1, d2)
 }
 
 // W[4..7] of slhSha256FunnelLo are common to all three digest lengths.
@@ -150,9 +138,9 @@ law slh_sha256_funnel_lo(hc: U32, idx: U32, d0: U32, d1: U32, d2: U32, d3: U32):
 private fun slhLawSha256Hi16(d0: U32, d1: U32, d2: U32, d3: U32): Bool {
   val a = slhLawLanes(d0, d1, d2, d3)
   // tbl16 supplies zero at selector 16. The next byte is the SHA marker.
-  slhLawShuffleLane(a, 0, 14, 15, 8, 9) == slhLawCross32(d2, d3)
-    && (slhLawShuffleLane(a, 0, 16, 16, 12, 13) | 0x8000u32) == slhLawCross32(d3, 0x80000000u32)
-    && slhLawShuffleLane(a, 0, 16, 16, 16, 16) == 0u32
+  slhLawShuffleLane(a, 0, SLH_HI16_SEL0, SLH_HI16_SEL1, SLH_HI16_SEL2, SLH_HI16_SEL3) == slhLawCross32(d2, d3)
+    && (slhLawShuffleLane(a, 0, SLH_HI16_SEL4, SLH_HI16_SEL5, SLH_HI16_SEL6, SLH_HI16_SEL7) | 0x8000u32) == slhLawCross32(d3, 0x80000000u32)
+    && slhLawShuffleLane(a, 0, SLH_HI16_SEL8, SLH_HI16_SEL9, SLH_HI16_SEL10, SLH_HI16_SEL11) == 0u32
 }
 
 law slh_sha256_funnel_hi_16(d0: U32, d1: U32, d2: U32, d3: U32):
@@ -163,10 +151,10 @@ private fun slhLawSha256Hi24(d0: U32, d1: U32, d2: U32, d3: U32, d4: U32, d5: U3
   val a = slhLawLanes(d0, d1, d2, d3)
   val e = slhLawLanes(d4, d5, d6, d7)
   // lookup32 supplies zero at selector 32.
-  slhLawShuffleLane(a, e, 14, 15, 8, 9) == slhLawCross32(d2, d3)
-    && slhLawShuffleLane(a, e, 18, 19, 12, 13) == slhLawCross32(d3, d4)
-    && slhLawShuffleLane(a, e, 22, 23, 16, 17) == slhLawCross32(d4, d5)
-    && (slhLawShuffleLane(a, e, 32, 32, 20, 21) | 0x8000u32) == slhLawCross32(d5, 0x80000000u32)
+  slhLawShuffleLane(a, e, SLH_HI24_SEL0, SLH_HI24_SEL1, SLH_HI24_SEL2, SLH_HI24_SEL3) == slhLawCross32(d2, d3)
+    && slhLawShuffleLane(a, e, SLH_HI24_SEL4, SLH_HI24_SEL5, SLH_HI24_SEL6, SLH_HI24_SEL7) == slhLawCross32(d3, d4)
+    && slhLawShuffleLane(a, e, SLH_HI24_SEL8, SLH_HI24_SEL9, SLH_HI24_SEL10, SLH_HI24_SEL11) == slhLawCross32(d4, d5)
+    && (slhLawShuffleLane(a, e, SLH_HI24_SEL12, SLH_HI24_SEL13, SLH_HI24_SEL14, SLH_HI24_SEL15) | 0x8000u32) == slhLawCross32(d5, 0x80000000u32)
 }
 
 law slh_sha256_funnel_hi_24(d0: U32, d1: U32, d2: U32, d3: U32, d4: U32, d5: U32, d6: U32, d7: U32):
@@ -176,10 +164,10 @@ law slh_sha256_funnel_hi_24(d0: U32, d1: U32, d2: U32, d3: U32, d4: U32, d5: U32
 private fun slhLawSha256Hi32(d0: U32, d1: U32, d2: U32, d3: U32, d4: U32, d5: U32, d6: U32, d7: U32): Bool {
   val a = slhLawLanes(d0, d1, d2, d3)
   val e = slhLawLanes(d4, d5, d6, d7)
-  slhLawShuffleLane(a, e, 14, 15, 8, 9) == slhLawCross32(d2, d3)
-    && slhLawShuffleLane(a, e, 18, 19, 12, 13) == slhLawCross32(d3, d4)
-    && slhLawShuffleLane(a, e, 22, 23, 16, 17) == slhLawCross32(d4, d5)
-    && slhLawShuffleLane(a, e, 26, 27, 20, 21) == slhLawCross32(d5, d6)
+  slhLawShuffleLane(a, e, SLH_HI32_SEL0, SLH_HI32_SEL1, SLH_HI32_SEL2, SLH_HI32_SEL3) == slhLawCross32(d2, d3)
+    && slhLawShuffleLane(a, e, SLH_HI32_SEL4, SLH_HI32_SEL5, SLH_HI32_SEL6, SLH_HI32_SEL7) == slhLawCross32(d3, d4)
+    && slhLawShuffleLane(a, e, SLH_HI32_SEL8, SLH_HI32_SEL9, SLH_HI32_SEL10, SLH_HI32_SEL11) == slhLawCross32(d4, d5)
+    && slhLawShuffleLane(a, e, SLH_HI32_SEL12, SLH_HI32_SEL13, SLH_HI32_SEL14, SLH_HI32_SEL15) == slhLawCross32(d5, d6)
 }
 
 law slh_sha256_funnel_hi_32(d0: U32, d1: U32, d2: U32, d3: U32, d4: U32, d5: U32, d6: U32, d7: U32):
@@ -197,7 +185,7 @@ private fun slhLawCross64(x: U64, y: U64): U64 =
     slhLawBeByte64(x, 6), slhLawBeByte64(x, 7), slhLawBeByte64(y, 0), slhLawBeByte64(y, 1))
 
 private fun slhLawSha512Start(hc: U32, idx: U32, l0: U64): Bool =
-  ((hc.toU64() << 48) | (idx.toU64() << 16) | (l0 >> 48))
+  (slhAdrscWord2(hc, idx) | (l0 >> 48))
     == slhLawLoad64(slhLawBeByte32(hc, 2), slhLawBeByte32(hc, 3),
       slhLawBeByte32(idx, 0), slhLawBeByte32(idx, 1), slhLawBeByte32(idx, 2), slhLawBeByte32(idx, 3),
       slhLawBeByte64(l0, 0), slhLawBeByte64(l0, 1))
@@ -206,40 +194,38 @@ private fun slhLawSha512Start(hc: U32, idx: U32, l0: U64): Bool =
 // slh_adrsc_projection. The data crosses from left to right in W[5] or W[6].
 law slh_sha512_funnel_24(hc: U32, idx: U32, l0: U64, l1: U64, l2: U64, r0: U64, r1: U64, r2: U64):
   slhLawSha512Start(hc, idx, l0)
-    && ((l0 << 16) | (l1 >> 48)) == slhLawCross64(l0, l1)
-    && ((l1 << 16) | (l2 >> 48)) == slhLawCross64(l1, l2)
-    && ((l2 << 16) | (r0 >> 48)) == slhLawCross64(l2, r0)
-    && ((r0 << 16) | (r1 >> 48)) == slhLawCross64(r0, r1)
-    && ((r1 << 16) | (r2 >> 48)) == slhLawCross64(r1, r2)
-    && ((r2 << 16) | 0x8000u64) == slhLawCross64(r2, 0x8000000000000000u64)
+    && declassify(slhSha512Funnel(l0, l1)) == slhLawCross64(l0, l1)
+    && declassify(slhSha512Funnel(l1, l2)) == slhLawCross64(l1, l2)
+    && declassify(slhSha512Funnel(l2, r0)) == slhLawCross64(l2, r0)
+    && declassify(slhSha512Funnel(r0, r1)) == slhLawCross64(r0, r1)
+    && declassify(slhSha512Funnel(r1, r2)) == slhLawCross64(r1, r2)
+    && declassify(slhSha512Funnel(r2, 0x8000000000000000u64)) == slhLawCross64(r2, 0x8000000000000000u64)
   proof by bv
 
 law slh_sha512_funnel_32(
   hc: U32, idx: U32, l0: U64, l1: U64, l2: U64, l3: U64, r0: U64, r1: U64, r2: U64, r3: U64
 ):
   slhLawSha512Start(hc, idx, l0)
-    && ((l0 << 16) | (l1 >> 48)) == slhLawCross64(l0, l1)
-    && ((l1 << 16) | (l2 >> 48)) == slhLawCross64(l1, l2)
-    && ((l2 << 16) | (l3 >> 48)) == slhLawCross64(l2, l3)
-    && ((l3 << 16) | (r0 >> 48)) == slhLawCross64(l3, r0)
-    && ((r0 << 16) | (r1 >> 48)) == slhLawCross64(r0, r1)
-    && ((r1 << 16) | (r2 >> 48)) == slhLawCross64(r1, r2)
-    && ((r2 << 16) | (r3 >> 48)) == slhLawCross64(r2, r3)
-    && ((r3 << 16) | 0x8000u64) == slhLawCross64(r3, 0x8000000000000000u64)
+    && declassify(slhSha512Funnel(l0, l1)) == slhLawCross64(l0, l1)
+    && declassify(slhSha512Funnel(l1, l2)) == slhLawCross64(l1, l2)
+    && declassify(slhSha512Funnel(l2, l3)) == slhLawCross64(l2, l3)
+    && declassify(slhSha512Funnel(l3, r0)) == slhLawCross64(l3, r0)
+    && declassify(slhSha512Funnel(r0, r1)) == slhLawCross64(r0, r1)
+    && declassify(slhSha512Funnel(r1, r2)) == slhLawCross64(r1, r2)
+    && declassify(slhSha512Funnel(r2, r3)) == slhLawCross64(r2, r3)
+    && declassify(slhSha512Funnel(r3, 0x8000000000000000u64)) == slhLawCross64(r3, 0x8000000000000000u64)
   proof by bv
 
 // FIPS 205 Algorithms 4 and 7, with lg_w=4. slhWotsDigits extracts a pair
 // of base-16 digits per byte, high digit first.
 law slh_wots_nibbles(byte: U8):
-  (byte >> 4) == byte / 16u8 && (byte & 15u8) == byte % 16u8
+  declassify(slhWotsHigh(byte)) == byte / 16u8 && declassify(slhWotsLow(byte)) == byte % 16u8
   proof by bv
 
 // The zero-initialized checksum has this inductive step for every input byte.
 // Widen the spec addition and write each digit's deficit independently.
 private fun slhLawWotsStep(done: U32, sum: U32, byte: U8): Bool {
-  val hi = byte >> 4
-  val lo = byte & 15u8
-  val next = sum +% 30u32 -% hi.toU32() -% lo.toU32()
+  val next = declassify(slhWotsChecksumStep(sum, byte))
   val spec = sum.toU64() + (15u64 - (byte / 16u8).toU64()) + (15u64 - (byte % 16u8).toU64())
   next.toU64() == spec && next <= 30u32 * (done + 1u32)
 }
@@ -249,9 +235,9 @@ law slh_wots_checksum_step(done: U32, sum: U32, byte: U8):
   proof by bv
 
 private fun slhLawWotsChecksumDigits(n: U32, sum: U32): Bool {
-  val hi = (sum >> 8).truncU8()
-  val mid = ((sum >> 4) & 15u32).truncU8()
-  val lo = (sum & 15u32).truncU8()
+  val hi = declassify(slhWotsChecksumDigit(sum, 0u32))
+  val mid = declassify(slhWotsChecksumDigit(sum, 1u32))
+  val lo = declassify(slhWotsChecksumDigit(sum, 2u32))
   15u32 * 2u32 * n < 4096u32 && (sum >> 12) == 0u32
     && hi < 16u8 && mid < 16u8 && lo < 16u8
     && (hi.toU32() * 256u32 + mid.toU32() * 16u32 + lo.toU32()) == sum
@@ -276,15 +262,10 @@ private fun slhLawBase2b(b0: U8, b1: U8, b2: U8, offset: U32, a: U32): U32 {
   digit >> (14u32 - a)
 }
 
-private fun slhLawForsWindow(b0: U8, b1: U8, b2: U8, offset: U32, a: U32): U32 {
-  val window = (b0.toU32() << 16) | (b1.toU32() << 8) | b2.toU32()
-  val shift = 24u32 - offset - a
-  (window >> shift) & ((1u32 << a) - 1u32)
-}
-
 law slh_fors_index_window(b0: U8, b1: U8, b2: U8, offset: U32, a: U32):
   offset > 7u32 || (a != 6u32 && a != 8u32 && a != 9u32 && a != 12u32 && a != 14u32)
-    || slhLawForsWindow(b0, b1, b2, offset, a) == slhLawBase2b(b0, b1, b2, offset, a)
+    || (slhForsWindow(b0, b1, b2, offset, a) == slhLawBase2b(b0, b1, b2, offset, a)
+      && offset + a <= 21u32 && 24u32 - offset - a < 32u32)
   proof by bv
 
 // FIPS 205 Algorithm 19 reduces the parsed tree modulo 2^treeBits.
@@ -293,7 +274,7 @@ law slh_fors_index_window(b0: U8, b1: U8, b2: U8, offset: U32, a: U32):
 // uses a checked U64 shift, so the law also proves its count is in range.
 law slh_tree_mask(tree: U64, treeBits: U32):
   treeBits == 0u32 || treeBits > 64u32
-    || ((0xffffffffffffffffu64 >> ((64u32 -% treeBits) & 63u32)).toU128() == (1u128 << treeBits) - 1u128
-      && (tree & (0xffffffffffffffffu64 >> ((64u32 -% treeBits) & 63u32)))
+    || (slhTreeMask(treeBits).toU128() == (1u128 << treeBits) - 1u128
+      && (tree & slhTreeMask(treeBits))
         == (tree.toU128() & ((1u128 << treeBits) - 1u128)).truncU64())
   proof by bv

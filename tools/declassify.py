@@ -19,8 +19,11 @@ def main():
         for line in open(path):
             code = line.split("//", 1)[0]
             m = re.match(r"\s*(?:private\s+)?(?:inline\s+)?(?:export\s+)?fun\s+(\w+)", code)
+            law = re.match(r"\s*law\s+(\w+)", code)
             if m:
                 fn = m.group(1)
+            elif law:
+                fn = "law " + law.group(1)
             n = len(re.findall(r"\bdeclassify\(", code))
             if n:
                 counts[fn] = counts.get(fn, 0) + n

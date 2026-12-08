@@ -35,7 +35,8 @@ int clever_slhdsa_signer_new(Signer **out, uint8_t set, const uint8_t *sk, size_
  * Keep inputs live and immutable for the call. Outputs must be independent
  * of all other arguments and outputs of concurrent calls. Success sets
  * *written to the signature length. FAULT zeroes the full signature and
- * sets *written to zero. Short capacity zeroes the supplied extent.
+ * sets *written to zero. Short capacity, an oversized context, or a wrong
+ * randomness length also zeroes the available signature bytes.
  * Invalid spans/overlaps are rejected before writing. A concurrent sign
  * on this handle returns BUSY with *written set to zero. */
 int clever_slhdsa_signer_sign(Signer *s, const uint8_t *msg, size_t msg_len,

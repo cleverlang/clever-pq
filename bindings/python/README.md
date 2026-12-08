@@ -66,10 +66,7 @@ cleared whenever the sources, families or flags change.
 
 ```sh
 python3 -m venv .venv
-# SLH-DSA from the standalone source (until it is merged into dist/clever_pq.c)
-CLEVER_PQ_C=../../out/slh_bench/slhdsa.c .venv/bin/pip install .
-# ...or everything at once
-CLEVER_PQ_C=../../dist/clever_pq.c:../../out/slh_bench/slhdsa.c .venv/bin/pip install .
+.venv/bin/pip install .
 
 cd tests && ../.venv/bin/python -m unittest -v
 ```

@@ -22,14 +22,42 @@ data SlhAddress(
   val keyPair: U32, val heightOrChain: U32, val indexOrStep: U32
 )
 
+// ADRSc occupies two full big-endian words and six bytes of the third.
+inline fun slhAdrscWord0(layer: U8, tree: U64): U64 =
+  (layer.toU64() << 56) | (tree >> 8)
+
+inline fun slhAdrscWord1(tree: U64, kind: U8, kp: U32, hc: U32): U64 =
+  (tree << 56) | (kind.toU64() << 48) | (kp.toU64() << 16) | (hc.toU64() >> 16)
+
+inline fun slhAdrscWord2(hc: U32, idx: U32): U64 =
+  (hc.toU64() << 48) | (idx.toU64() << 16)
+
+inline fun slhSha512Funnel(left: Secret<U64>, right: Secret<U64>): Secret<U64> =
+  (left << 16) | (right >> 48)
+
+inline fun slhByteSwap32(x: U32): U32 {
+  val pairs = ((x & 0x00ff00ffu32) << 8) | ((x >> 8) & 0x00ff00ffu32)
+  (pairs << 16) | (pairs >> 16)
+}
+
+inline fun slhShakeLane(lo: U32, hi: U32): U64 =
+  slhByteSwap32(lo).toU64() | (slhByteSwap32(hi).toU64() << 32)
+
+inline fun slhShakeTreeLane(tree: U64): U64 =
+  (slhByteSwap32(tree.truncU32()).toU64() << 32) | slhByteSwap32((tree >> 32).truncU32()).toU64()
+
+inline fun slhShakePadLane(words: U64, pair: Bool): U64 =
+  (4u64 +% words *% (if (pair) { 3u64 } else { 2u64 })) % 17u64
+
+inline fun slhShortTweakBytes(payload: U64): U64 = 22u64 +% payload
+
 fun slhAddressBytes(out: &mut Array<U8, 32>, a: &SlhAddress, compressed: Bool) {
   if (compressed) {
-    out[0] = a.layer.truncU8()
-    out.storeBe64(1, a.tree)
-    out[9] = a.kind.truncU8()
-    out.storeBe32(10, a.keyPair)
-    out.storeBe32(14, a.heightOrChain)
-    out.storeBe32(18, a.indexOrStep)
+    out.storeBe64(0, slhAdrscWord0(a.layer.truncU8(), a.tree))
+    out.storeBe64(8, slhAdrscWord1(a.tree, a.kind.truncU8(), a.keyPair, a.heightOrChain))
+    val tail = slhAdrscWord2(a.heightOrChain, a.indexOrStep)
+    out.storeBe32(16, (tail >> 32).truncU32())
+    out.storeBe16(20, (tail >> 16).truncU16())
   } else {
     out.storeBe32(0, a.layer)
     out.storeBe32(4, 0u32)
@@ -109,7 +137,7 @@ private fun slhSha2ShortTweak(
   val n = hash.n
   val r = right.len
   if (n > 32u64 || n > left.len || r > 32u64) { return }
-  val mid = 22u64 +% n
+  val mid = slhShortTweakBytes(n)
   val used = mid +% r
   if (n == 16u64 || r == 0u64) {
     if (used > 55u64 || mid > 55u64 || r > 55u64 - mid) { return }
@@ -172,9 +200,8 @@ inline fun slhBatchLane(a: &SlhBatchAddress, lane: U64): SlhAddress {
 // The full address is four big-endian fields as seen by little-endian
 // Keccak lanes. An address domain switch changes only the low half of lane 2.
 private inline fun slhShakeAddressWords(a: &SlhAddress): (U64, U64, U64, U64) {
-  (byteSwap(a.layer).toU64(), byteSwap(a.tree),
-    byteSwap(a.kind).toU64() | (byteSwap(a.keyPair).toU64() << 32),
-    byteSwap(a.heightOrChain).toU64() | (byteSwap(a.indexOrStep).toU64() << 32))
+  (slhShakeLane(a.layer, 0), slhShakeTreeLane(a.tree),
+    slhShakeLane(a.kind, a.keyPair), slhShakeLane(a.heightOrChain, a.indexOrStep))
 }
 
 fun slhShakePrefix4(
@@ -224,7 +251,7 @@ fun slhShakeWotsChain4(
   var state = prefix
   val domain = if (wots) { SLH_WOTS_PRF } else { SLH_FORS_PRF }
   val domainOffset = 4u64 * (words + 2u64)
-  val typeMask = Vec<U64, 4>.splat(byteSwap(a.kind ^ domain).toU64())
+  val typeMask = Vec<U64, 4>.splat(slhShakeLane(a.kind ^ domain, 0))
   (Vec<U64, 4>.load(prefix, domainOffset) ^ typeMask).store(state, domainOffset)
   for (i in 0u64 until words) {
     Vec<U64, 4>.splat(seed.loadLe64(8u64 * i)).store(state, digest + 4u64 * i)
@@ -241,7 +268,7 @@ fun slhShakeWotsChain4(
   val addressStep = Vec<U64, 4>.load(prefix, stepOffset)
   for (step in 0u32 until rounds) {
     if (PQ_SLH_WASM) {
-      val counter = if (wots) { byteSwap(step).toU64() << 32 } else { 0u64 }
+      val counter = if (wots) { slhShakeLane(0, step) } else { 0u64 }
       slhWasmShakeShort4(state, prefix, words, addressStep | Vec<U64, 4>.splat(counter))
     } else {
       val lane0 = Vec<U64, 4>.load(state, 0)
@@ -250,7 +277,7 @@ fun slhShakeWotsChain4(
       val lane3 = Vec<U64, 4>.load(state, 12)
       state = prefix
       if (wots) {
-        val counter = Vec<U64, 4>.splat(byteSwap(step).toU64() << 32)
+        val counter = Vec<U64, 4>.splat(slhShakeLane(0, step))
         (addressStep | counter).store(state, stepOffset)
       }
       lane0.store(state, digest)
@@ -302,7 +329,7 @@ fun slhShakeWotsChain3(
     }
   }
   for (step in 0u32 until 15u32) {
-    slhKeccakShort3(state, prefix, words, 0u64, byteSwap(step).toU64() << 32)
+    slhKeccakShort3(state, prefix, words, 0u64, slhShakeLane(0, step))
     if (captureLane < 3u32) {
       val take = digit == step +% 1u32
       for (i in 0u64 until 4u64) {
@@ -385,8 +412,8 @@ fun slhTweakBatch4(
           }
         }
       }
-      val used = (4u64 +% words *% (if (pair) { 3u64 } else { 2u64 })) % 17u64
-      s[4u64 * used + lane] = 0x1fu64
+      val pad = 4u64 *% slhShakePadLane(words, pair) +% lane
+      if (pad < 68u64) { s[pad] = 0x1fu64 }
       s[64u64 + lane] = s[64u64 + lane] | 0x8000000000000000u64
     }
     if (three) { slhKeccak3(s) } else { slhKeccak4(s) }
@@ -426,27 +453,25 @@ private fun slhSha512Tweak4(
     val r0 = right.loadBe64(slot)
     val r1 = right.loadBe64(slot + 8u64)
     val r2 = right.loadBe64(slot + 16u64)
-    words[off] = (next.layer.toU64() << 56) | (next.tree >> 8)
-    words[off + 1u64] = (next.tree << 56) | (next.kind.toU64() << 48) |
-      (next.keyPair.toU64() << 16) | (next.heightOrChain.toU64() >> 16)
-    words[off + 2u64] = (next.heightOrChain.toU64() << 48) |
-      (next.indexOrStep.toU64() << 16) | (l0 >> 48)
-    words[off + 3u64] = (l0 << 16) | (l1 >> 48)
-    words[off + 4u64] = (l1 << 16) | (l2 >> 48)
+    words[off] = slhAdrscWord0(next.layer.truncU8(), next.tree)
+    words[off + 1u64] = slhAdrscWord1(next.tree, next.kind.truncU8(), next.keyPair, next.heightOrChain)
+    words[off + 2u64] = slhAdrscWord2(next.heightOrChain, next.indexOrStep) | (l0 >> 48)
+    words[off + 3u64] = slhSha512Funnel(l0, l1)
+    words[off + 4u64] = slhSha512Funnel(l1, l2)
     if (n == 24u64) {
-      words[off + 5u64] = (l2 << 16) | (r0 >> 48)
-      words[off + 6u64] = (r0 << 16) | (r1 >> 48)
-      words[off + 7u64] = (r1 << 16) | (r2 >> 48)
-      words[off + 8u64] = (r2 << 16) | 0x8000u64
+      words[off + 5u64] = slhSha512Funnel(l2, r0)
+      words[off + 6u64] = slhSha512Funnel(r0, r1)
+      words[off + 7u64] = slhSha512Funnel(r1, r2)
+      words[off + 8u64] = slhSha512Funnel(r2, 0x8000000000000000u64)
     } else {
       val l3 = nodes.loadBe64(slot + 24u64)
       val r3 = right.loadBe64(slot + 24u64)
-      words[off + 5u64] = (l2 << 16) | (l3 >> 48)
-      words[off + 6u64] = (l3 << 16) | (r0 >> 48)
-      words[off + 7u64] = (r0 << 16) | (r1 >> 48)
-      words[off + 8u64] = (r1 << 16) | (r2 >> 48)
-      words[off + 9u64] = (r2 << 16) | (r3 >> 48)
-      words[off + 10u64] = (r3 << 16) | 0x8000u64
+      words[off + 5u64] = slhSha512Funnel(l2, l3)
+      words[off + 6u64] = slhSha512Funnel(l3, r0)
+      words[off + 7u64] = slhSha512Funnel(r0, r1)
+      words[off + 8u64] = slhSha512Funnel(r1, r2)
+      words[off + 9u64] = slhSha512Funnel(r2, r3)
+      words[off + 10u64] = slhSha512Funnel(r3, 0x8000000000000000u64)
     }
     words[off + 15u64] = bits
   }
@@ -457,3 +482,58 @@ private fun slhSha512Tweak4(
     Vec<U64, 4>.load(states, 8u64 * lane).storeBe(nodes, 32u64 * lane)
   }
 }
+
+// byteSwap is the big-endian load that toByte(x, 4) requires.
+law slh_byteswap32_is_be(x: U32):
+  slhByteSwap32(x) == ((x << 24) | ((x << 8) & 0x00ff0000u32) | ((x >> 8) & 0x0000ff00u32) | (x >> 24))
+  proof by bv
+
+// slhShakeAddressWords (hash.clvr:173-177): two 4-byte ADRS fields in one little-endian Keccak lane.
+law slh_shake_adrs_lane_split(lo: U32, hi: U32):
+  (slhShakeLane(lo, hi) & 0xffffffffu64).truncU32() == ((lo << 24) | ((lo << 8) & 0x00ff0000u32) | ((lo >> 8) & 0x0000ff00u32) | (lo >> 24))
+    && (slhShakeLane(lo, hi) >> 32).truncU32()
+      == ((hi << 24) | ((hi << 8) & 0x00ff0000u32) | ((hi >> 8) & 0x0000ff00u32) | (hi >> 24))
+  proof by bv
+
+// Byte 0 of the lane is the most significant byte of the first field; byte 7 the least of the second.
+law slh_shake_adrs_lane_bytes(lo: U32, hi: U32):
+  (slhShakeLane(lo, hi) >> 0).truncU8() == (lo >> 24).truncU8()
+    && (slhShakeLane(lo, hi) >> 24).truncU8() == lo.truncU8()
+    && (slhShakeLane(lo, hi) >> 32).truncU8() == (hi >> 24).truncU8()
+    && (slhShakeLane(lo, hi) >> 56).truncU8() == hi.truncU8()
+  proof by bv
+
+law slh_shake_tree_lane_bytes(tree: U64):
+  slhShakeTreeLane(tree).truncU8() == (tree >> 56).truncU8() && (slhShakeTreeLane(tree) >> 56).truncU8() == tree.truncU8()
+    && (slhShakeTreeLane(tree) >> 24).truncU8() == (tree >> 32).truncU8()
+  proof by bv
+
+// WOTS chain step in a SHAKE lane (hash.clvr:248-249): OR is a write when the index word is 0,
+// and adding 1 << 56 increments the big-endian step for step < 15.
+law slh_shake_step_word(hc: U32, step: U32):
+  step >= 15u32
+    || (slhShakeLane(hc, step) +% (1u64 << 56))
+      == slhShakeLane(hc, step +% 1u32)
+  proof by bv
+
+// Address-type switch by XOR touches only the low half of lane 2.
+law slh_shake_domain_xor(kind: U32, domain: U32, kp: U32):
+  (slhShakeLane(kind, kp) ^ slhShakeLane(kind ^ domain, 0))
+    == slhShakeLane(domain, kp)
+  proof by bv
+
+// F and H tweaks fit one 17-lane SHAKE256 block: seed (n/8) + ADRS (4) + payload.
+law slh_shake_pad_lane(words: U64, pair: Bool):
+  words < 2u64 || words > 4u64
+    || (slhShakePadLane(words, pair) == 4u64 + words * (if (pair) { 3u64 } else { 2u64 })
+      && 4u64 + words * (if (pair) { 3u64 } else { 2u64 }) <= 16u64)
+  proof by bv
+
+// slhSha2ShortTweak (hash.clvr:104): 0x80 and the bit length land inside the final block, for F (one
+// n-byte input) and H (two), in SHA-256 (55-byte limit) and SHA-512 (111-byte limit) blocks.
+law slh_sha2_short_tweak_fits(n: U64):
+  (n != 16u64 && n != 24u64 && n != 32u64)
+    || (slhShortTweakBytes(n) <= 55u64 && (n != 16u64 || slhShortTweakBytes(2u64 * n) <= 55u64) && slhShortTweakBytes(2u64 * n) <= 111u64
+      && ((64u64 +% 22u64 +% n) << 3) == (64u64 + 22u64 + n) * 8u64
+      && ((128u64 +% 22u64 +% 2u64 *% n) << 3) == (128u64 + 22u64 + 2u64 * n) * 8u64)
+  proof by bv

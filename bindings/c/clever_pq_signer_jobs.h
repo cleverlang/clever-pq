@@ -1,5 +1,6 @@
-/* Private kernel ABI. Redeclaration alongside the generated Clever header
- * checks its types and also permits building with pre-job headers. */
+/* Private kernel ABI. The scheduler owns the plan, rows, verification results,
+ * and candidate and enforces their ordering and lifetimes. Use the public
+ * Signer in clever_pq_signer.h for request handling. */
 #ifndef CLEVER_PQ_SIGNER_JOBS_H
 #define CLEVER_PQ_SIGNER_JOBS_H
 
@@ -15,6 +16,16 @@ bool slhdsa_fors_job(uint8_t set, SLH_IN(sk), SLH_IN(plan), uint32_t tree,
                      uint32_t part, SLH_OUT(row));
 bool slhdsa_xmss_job(uint8_t set, uint8_t phase, SLH_IN(sk), SLH_IN(plan),
                      uint32_t layer, uint32_t part, SLH_IN(wots_input), SLH_OUT(row));
+bool slhdsa_fors_tree_job(uint8_t set, SLH_IN(sk), SLH_IN(plan), uint32_t tree,
+                          uint32_t part, bool twin, SLH_OUT(root), SLH_OUT(payload));
+bool slhdsa_xmss_tree_job(uint8_t set, SLH_IN(sk), SLH_IN(plan), uint32_t layer,
+                          uint32_t part, bool twin, SLH_OUT(root), SLH_OUT(payload));
+bool slhdsa_verify_prepare(uint8_t set, bool hedged, SLH_IN(sk), SLH_IN(msg),
+                           SLH_IN(ctx), SLH_IN(addrnd), SLH_IN(plan), SLH_IN(stage),
+                           uint8_t *digest);
+bool slhdsa_verify_slot(uint8_t set, uint32_t slot, SLH_IN(sk), const uint8_t *digest,
+                        SLH_IN(stage), SLH_IN(inputs), uint8_t *diff);
+bool slhdsa_release(uint8_t set, SLH_IN(diffs), SLH_IN(stage), SLH_OUT(sig));
 bool slhdsa_cache_build_job(uint8_t set, uint8_t layers, uint8_t phase, SLH_IN(sk),
                             uint32_t entry, SLH_IN(link_nodes), SLH_OUT(row));
 bool slhdsa_join_hardened(uint8_t set, uint8_t phase, bool hedged, SLH_IN(sk),
@@ -43,7 +54,7 @@ enum SlhBenchEvent { SLH_CACHE_BEGIN, SLH_CACHE_END, SLH_PREPARE_BEGIN, SLH_TREE
                      SLH_PUBLISH1, SLH_BARRIER1, SLH_REDUCE_BEGIN, SLH_WOTS_BEGIN,
                      SLH_PUBLISH2, SLH_BARRIER2, SLH_RELEASE_BEGIN, SLH_RELEASE_END,
                      SLH_CLEANUP_END, SLH_EVENT_COUNT };
-enum SlhBenchJob { SLH_FORS, SLH_XMSS, SLH_WOTS };
+enum SlhBenchJob { SLH_FORS, SLH_XMSS, SLH_WOTS, SLH_VERIFY };
 void slh_bench_mark(enum SlhBenchEvent event);
 void slh_bench_worker(void);
 void slh_bench_job(enum SlhBenchJob kind, unsigned id, bool begin);

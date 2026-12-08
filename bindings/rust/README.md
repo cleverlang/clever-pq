@@ -62,21 +62,13 @@ clang or gcc on a 64-bit little-endian target (it uses `unsigned __int128`).
 
 ## Testing
 
-Until SLH-DSA is merged into `dist/clever_pq.c`, point the build at the standalone source:
+The unified distribution enables all three algorithm families by default.
 
 ```sh
-# SLH-DSA only (12 sets: round trip, tamper rejection, ACVP keyGen/sigGen/sigVer);
-# ML-KEM/ML-DSA are compiled out with a warning because slhdsa.h does not export them
-CLEVER_PQ_C=../../out/slh_bench/slhdsa.c cargo test
+cargo test
 
-# everything: ML-KEM/ML-DSA from dist plus SLH-DSA from the standalone source
-CLEVER_PQ_C=../../dist/clever_pq.c:../../out/slh_bench/slhdsa.c cargo test
-
-# all 624 ACVP sigGen cases instead of one per (test group, hash)
-CLEVER_PQ_ACVP_FULL=1 CLEVER_PQ_C=../../out/slh_bench/slhdsa.c \
-  cargo test --release --no-default-features --features slh-dsa,os-rng --test slhdsa acvp
+# All SLH-DSA sigGen cases instead of one per test group and hash
+CLEVER_PQ_ACVP_FULL=1 cargo test --release --test slhdsa acvp
 ```
-
-Once `dist/clever_pq.c` exports SLH-DSA, a plain `cargo test` covers everything.
 
 ACVP vectors are read from `<repo>/tests/vectors`.

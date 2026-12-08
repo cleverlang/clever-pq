@@ -67,3 +67,11 @@ Keys per stanza: `tgId`, `tcId`, `interface` (`external` | `internal`), `determi
 ### ML-DSA SigVer (`mldsa*_sigver.vec`)
 Keys per stanza: `tgId`, `tcId`, `interface` (`external` | `internal`), `externalMu` (`1` | `0`), `pk`, [`context`], (`message` | `mu`), `signature`, `testPassed` (`1` | `0`).
 - Covers both valid (`testPassed=1`) and invalid (`testPassed=0`) signatures across all three interfaces (`external` pure, `internal` raw message, and `internal` `externalMu`).
+
+## SLH-DSA (FIPS 205)
+
+Generate the 65.6 MiB SLH-DSA corpus locally with
+`python3 tools/import_slhdsa_acvp.py <fastslhdsa>/vectors/acvp`.
+The importer reads the per-set splits of the NIST internal-projection files
+supplied by fastslhdsa. The generated `tests/vectors/slhdsa/` directory is
+ignored by Git. The full release gate uses these files for both C and Wasm.

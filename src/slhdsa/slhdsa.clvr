@@ -15,6 +15,17 @@ const SLH_256F: SlhParams = SlhParams(32, 68, 17, 4, 9, 35, 49)
 
 data SlhIndices(val tree: U64, val leaf: U32)
 
+inline fun slhTreeMask(bits: U32): U64 = 0xffffffffffffffffu64 >> ((64u32 -% bits) & 63u32)
+
+inline fun slhLeafMask(bits: U32): U32 = (1u32 << (bits & 31u32)) -% 1u32
+
+inline fun slhForsShift(offset: U32, a: U32): U32 = (24u32 -% offset -% a) & 31u32
+
+inline fun slhForsWindow(b0: U8, b1: U8, b2: U8, offset: U32, a: U32): U32 {
+  val window = (b0.toU32() << 16) | (b1.toU32() << 8) | b2.toU32()
+  (window >> slhForsShift(offset, a)) & slhLeafMask(a)
+}
+
 fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
   val mdBytes = (p.k *% p.a.toU64() +% 7u64) / 8u64
   val treeBits = p.h -% p.hp
@@ -30,8 +41,8 @@ fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
     val off = mdBytes +% treeBytes.toU64() +% i
     if (off < 64u64) { leaf = (leaf << 8) | digest[off].toU32() }
   }
-  val treeMask = 0xffffffffffffffffu64 >> ((64u32 -% treeBits) & 63u32)
-  val leafMask = (1u32 << (p.hp & 31u32)) -% 1u32
+  val treeMask = slhTreeMask(treeBits)
+  val leafMask = slhLeafMask(p.hp)
   SlhIndices(tree & treeMask, leaf & leafMask)
 }
 
@@ -40,10 +51,7 @@ fun slhForsIndex(digest: &Array<U8, 64>, tree: U64, a: U32): U32 {
   val bit = tree *% a.toU64()
   val start = bit >> 3
   if (start > 61u64 || a > 14u32) { return 0u32 }
-  val window = (digest[start].toU32() << 16) | (digest[start + 1u64].toU32() << 8)
-    | digest[start + 2u64].toU32()
-  val shift = 24u32 - (bit & 7u64).truncU32() - a
-  (window >> shift) & ((1u32 << a) - 1u32)
+  slhForsWindow(digest[start], digest[start + 1u64], digest[start + 2u64], (bit & 7u64).truncU32(), a)
 }
 
 // For small FORS trees, take four subtree roots per tree and finish the
@@ -165,7 +173,7 @@ private fun slhForsSign(
   if (bytes <= 1120u64) { slhTweak(out, hash, addr, roots.sub(0, bytes), SLH_EMPTY) }
 }
 
-private fun slhForsFromSig(
+fun slhForsFromSig(
   out: &mut Array<Secret<U8>, 32>, sig: &Slice<Secret<U8>>, hash: &SlhHash, base: &SlhAddress,
   digest: &Array<U8, 64>, p: &SlhParams
 ) {
@@ -226,18 +234,18 @@ private fun slhForsFromSig(
 
 private fun slhVerifyMessage(
   root: &Slice<Secret<U8>>, hash: &SlhHash, prefix: &Bytes, msg: &Slice<Secret<U8>>, sig: &Slice<Secret<U8>>,
-  p: &SlhParams
+  p: &SlhParams, candidate: Bool
 ): Bool {
   val n = p.n
   if (n > 32u64 || root.len < n || sig.len < n) { return false }
   var digest: Array<U8, 64> = [0u8; 64]
   slhHashMessage(digest, hash, p.m, sig.sub(0, n), root, prefix, msg)
-  slhVerifyDigest(root, hash, digest, sig, p)
+  slhVerifyDigest(root, hash, digest, sig, p, candidate)
 }
 
 fun slhVerifyDigest(
   root: &Slice<Secret<U8>>, hash: &SlhHash, digest: &Array<U8, 64>, sig: &Slice<Secret<U8>>,
-  p: &SlhParams
+  p: &SlhParams, candidate: Bool
 ): Bool {
   val n = p.n
   if (n > 32u64 || root.len < n || sig.len < n) { return false }
@@ -251,11 +259,15 @@ fun slhVerifyDigest(
   val wotsBytes = (2u64 * n + 3u64) *% n
   val authBytes = p.hp.toU64() *% n
   val shift = p.hp & 31u32
-  val leafMask = (1u32 << shift) -% 1u32
+  val leafMask = slhLeafMask(p.hp)
   for (layer in 0u32 until p.d) {
     val wots = SlhAddress(layer, tree, SLH_WOTS_HASH, leaf, 0, 0)
     val message = node
-    slhWotsFromSig(node, sig, off, hash, wots, message)
+    if (candidate) {
+      slhWotsRecoverPrivate(node, sig, off, hash, wots, message)
+    } else {
+      slhWotsFromSig(node, sig, off, hash, wots, message)
+    }
     val addr = SlhAddress(layer, tree, SLH_TREE, 0, 0, 0)
     slhRootFromAuth(node, sig, off +% wotsBytes, hash, addr, p.hp, leaf)
     off = off +% wotsBytes +% authBytes
@@ -267,7 +279,7 @@ fun slhVerifyDigest(
 
 private fun slhSignMessage(
   sig: &mut Slice<Secret<U8>>, sk: &Slice<Secret<U8>>, prefix: &Bytes, msg: &Slice<Secret<U8>>,
-  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool, hardened: Bool
+  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool
 ): Bool {
   val n = p.n
   if (n > 32u64 || sk.len < 4u64 * n || randomness.len < n || sig.len < n) { return false }
@@ -282,57 +294,48 @@ private fun slhSignMessage(
   }
   var r: Array<Secret<U8>, 32> = [0u8; 32]
   slhPrfMessage(r, hash, sk.sub(n, n), optRand.sub(0, n), prefix, msg)
+  var twin: Array<Secret<U8>, 32> = [0u8; 32]
+  slhPrfMessage(twin, hash, sk.sub(n, n), optRand.sub(0, n), prefix, msg)
+  if (declassify(slhNodeDiff(r, twin, n) != 0u8)) { return false }
   slhStoreNode(sig, 0u64, r, n)
   var digest: Array<U8, 64> = [0u8; 64]
-  slhHashMessage(digest, hash, p.m, sig.sub(0, n), sk.sub(3u64 * n, n), prefix, msg)
+  slhHashMessage(digest, hash, p.m, r.sub(0, n), sk.sub(3u64 * n, n), prefix, msg)
   val indices = slhIndices(digest, p)
   var tree = indices.tree
   var leaf = indices.leaf
   val base = SlhAddress(0, tree, SLH_FORS_TREE, leaf, 0, 0)
   var node: Array<Secret<U8>, 32> = [0u8; 32]
-  var twin: Array<Secret<U8>, 32> = [0u8; 32]
   var noSig: Array<Secret<U8>, 0> = []
-  var diff: Secret<U8> = 0u8
   slhForsSign(node, sig, true, hash, seed, base, digest, p)
-  // Check the independently generated FORS key before the first WOTS+ layer.
-  if (hardened) {
-    slhForsSign(twin, noSig, false, hash, seed, base, digest, p)
-    diff = diff | slhNodeDiff(node, twin, n)
-    if (declassify(diff != 0u8)) { return false }
-  }
+  // Confirm the FORS key before using it as the first WOTS+ input.
+  slhForsSign(twin, noSig, false, hash, seed, base, digest, p)
+  if (declassify(slhNodeDiff(node, twin, n) != 0u8)) { return false }
   var off = n +% p.k *% (1u64 + p.a.toU64()) *% n
   val wotsBytes = (2u64 * n + 3u64) *% n
   val authBytes = p.hp.toU64() *% n
   val shift = p.hp & 31u32
-  val leafMask = (1u32 << shift) -% 1u32
+  val leafMask = slhLeafMask(p.hp)
   for (layer in 0u32 until p.d) {
     var digits: Array<Secret<U8>, 67> = [0u8; 67]
     slhWotsDigits(digits, node, n)
     val capture = SlhWotsCapture(true, off, digits)
     val addr = SlhAddress(layer, tree, SLH_TREE, 0, 0, 0)
     slhTreeHash(node, sig, off +% wotsBytes, true, hash, seed, addr, p.hp, 0, leaf, capture)
-    if (hardened) {
-      if (layer +% 1u32 == p.d) {
-        // At the top the public key commits to the expected root.
-        diff = diff | slhNodeDiff(node, sk.sub(3u64 * n, n), n)
-      } else {
-        slhTreeHash(twin, noSig, 0, false, hash, seed, addr, p.hp, 0, 0, SLH_NO_WOTS_CAPTURE)
-        diff = diff | slhNodeDiff(node, twin, n)
-      }
-      if (declassify(diff != 0u8)) { return false }
+    var diff: Secret<U8> = 0u8
+    if (layer +% 1u32 == p.d) {
+      diff = slhNodeDiff(node, sk.sub(3u64 * n, n), n)
+    } else {
+      slhTreeHash(twin, noSig, 0, false, hash, seed, addr, p.hp, 0, 0, SLH_NO_WOTS_CAPTURE)
+      diff = slhNodeDiff(node, twin, n)
     }
+    if (declassify(diff != 0u8)) { return false }
     off = off +% wotsBytes +% authBytes
     leaf = tree.truncU32() & leafMask
     tree = tree >> shift
   }
-  // Recompute R and verify the finished signature against the embedded PK.
-  if (hardened) {
-    slhPrfMessage(twin, hash, sk.sub(n, n), optRand.sub(0, n), prefix, msg)
-    diff = diff | slhNodeDiff(twin, sig.sub(0, n), n)
-    if (declassify(diff != 0u8)) { return false }
-    return slhVerifyMessage(sk.sub(3u64 * n, n), hash, prefix, msg, sig, p)
-  }
-  true
+  // Confirm the staged randomizer before the candidate verifier rehashes it.
+  if (declassify(slhNodeDiff(r, sig.sub(0, n), n) != 0u8)) { return false }
+  slhVerifyMessage(sk.sub(3u64 * n, n), hash, prefix, msg, sig, p, true)
 }
 
 fun slhKeygen(
@@ -359,21 +362,21 @@ fun slhKeygen(
 
 fun slhSign(
   sig: &mut Bytes, sk: &Slice<Secret<U8>>, msg: &Bytes, ctx: &Bytes, ph: U8,
-  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool, mode: U8, hardened: Bool
+  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool, mode: U8
 ): Bool {
   if (ctx.len > 255u64 || (mode == SLH_PREHASH && (ph < 1u8 || ph > 12u8))) {
-    if (hardened) { sig.fill(0u8) }
+    sig.fill(0u8)
     return false
   }
   var prefix: Array<U8, 268> = [0u8; 268]
   val size = slhMessagePrefix(prefix, ctx, mode, ph)
   if (size > 268u64) {
-    if (hardened) { sig.fill(0u8) }
+    sig.fill(0u8)
     return false
   }
   val sizeSig = sig.len
   if (sizeSig > 49856u64) {
-    if (hardened) { sig.fill(0u8) }
+    sig.fill(0u8)
     return false
   }
   // 49,856 bytes is the longest FIPS 205 signature. Keep all intermediate
@@ -384,16 +387,16 @@ fun slhSign(
     var digest: Array<Secret<U8>, 64> = [0u8; 64]
     val n = slhPrehash(digest, msg, ph)
     if (n <= 64u64) {
-      ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), digest.sub(0, n), randomness, hedged, p, shake, hardened)
+      ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), digest.sub(0, n), randomness, hedged, p, shake)
     }
   } else {
-    ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), msg, randomness, hedged, p, shake, hardened)
+    ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), msg, randomness, hedged, p, shake)
   }
   if (ok) {
     for (i in 0u64 until sizeSig) {
       if (i < 49856u64) { sig[i] = declassify(candidate[i]) }
     }
-  } else if (hardened) {
+  } else {
     sig.fill(0u8)
   }
   ok
@@ -414,7 +417,33 @@ fun slhVerify(
     var digest: Array<Secret<U8>, 64> = [0u8; 64]
     val prehashLen = slhPrehash(digest, msg, ph)
     if (prehashLen > 64u64) { return false }
-    return slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), digest.sub(0, prehashLen), sig, p)
+    return slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), digest.sub(0, prehashLen), sig, p, false)
   }
-  slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), msg, sig, p)
+  slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), msg, sig, p, false)
 }
+
+// Alg 19: tree index mask for every (h - h') in Table 2: 54, 56, 63, 64. No 1 << 64.
+law slh_tree_mask_rows(tree: U64):
+  (tree & slhTreeMask(54u32)) == (tree & 0x003fffffffffffffu64)
+    && (tree & slhTreeMask(56u32)) == (tree & 0x00ffffffffffffffu64)
+    && (tree & slhTreeMask(63u32)) == (tree & 0x7fffffffffffffffu64)
+    && (tree & slhTreeMask(64u32)) == tree
+  proof by bv
+
+// Alg 19: leaf mask for every h' in Table 2: 9, 8, 4, 3.
+law slh_leaf_mask_rows(x: U32):
+  (x & slhLeafMask(9u32)) == x % 512u32 && (x & slhLeafMask(8u32)) == x % 256u32
+    && (x & slhLeafMask(4u32)) == x % 16u32 && (x & slhLeafMask(3u32)) == x % 8u32
+  proof by bv
+
+// slhForsIndex: the offset and width give a shift of 3 through 18 and the window fits 24 bits.
+law slh_fors_shift_in_range(bit: U64, a: U32):
+  a < 6u32 || a > 14u32
+    || ((bit & 7u64).truncU32() + a <= 21u32 && slhForsShift((bit & 7u64).truncU32(), a) >= 3u32
+      && slhForsShift((bit & 7u64).truncU32(), a) <= 18u32)
+  proof by bv
+
+// Alg 12 lines 9-10 for 256f (h' = 4): leaf = low h' bits, tree >>= h' loses nothing.
+law slh_layer_walk_256f(tree: U64):
+  ((tree.truncU32() & slhLeafMask(4u32)).toU64() | ((tree >> (4u32 & 31u32)) << 4)) == tree
+  proof by bv
