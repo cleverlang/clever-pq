@@ -1,0 +1,404 @@
+package pq
+
+// FIPS 205 Table 2. SHA2 and SHAKE share the six tree layouts.
+data SlhParams(val n: U64, val h: U32, val d: U32, val hp: U32, val a: U32, val k: U64, val m: U64)
+
+const SLH_128S: SlhParams = SlhParams(16, 63, 7, 9, 12, 14, 30)
+const SLH_128F: SlhParams = SlhParams(16, 66, 22, 3, 6, 33, 34)
+const SLH_192S: SlhParams = SlhParams(24, 63, 7, 9, 14, 17, 39)
+const SLH_192F: SlhParams = SlhParams(24, 66, 22, 3, 8, 33, 42)
+const SLH_256S: SlhParams = SlhParams(32, 64, 8, 8, 14, 22, 47)
+const SLH_256F: SlhParams = SlhParams(32, 68, 17, 4, 9, 35, 49)
+
+data SlhIndices(val tree: U64, val leaf: U32)
+
+private fun slhIndices(digest: &Array<U8, 64>, p: &SlhParams): SlhIndices {
+  val mdBytes = (p.k *% p.a.toU64() +% 7u64) / 8u64
+  val treeBits = p.h -% p.hp
+  val treeBytes = (treeBits +% 7u32) / 8u32
+  val leafBytes = (p.hp +% 7u32) / 8u32
+  var tree = 0u64
+  var leaf = 0u32
+  for (i in 0u64 until treeBytes.toU64()) {
+    val off = mdBytes +% i
+    if (off < 64u64) { tree = (tree << 8) | digest[off].toU64() }
+  }
+  for (i in 0u64 until leafBytes.toU64()) {
+    val off = mdBytes +% treeBytes.toU64() +% i
+    if (off < 64u64) { leaf = (leaf << 8) | digest[off].toU32() }
+  }
+  val treeMask = 0xffffffffffffffffu64 >> ((64u32 -% treeBits) & 63u32)
+  val leafMask = (1u32 << (p.hp & 31u32)) -% 1u32
+  SlhIndices(tree & treeMask, leaf & leafMask)
+}
+
+// base_2^a interprets the digest as a most-significant-bit-first bit string.
+private fun slhForsIndex(digest: &Array<U8, 64>, tree: U64, a: U32): U32 {
+  val bit = tree *% a.toU64()
+  val start = bit >> 3
+  if (start > 61u64 || a > 14u32) { return 0u32 }
+  val window = (digest[start].toU32() << 16) | (digest[start + 1u64].toU32() << 8)
+    | digest[start + 2u64].toU32()
+  val shift = 24u32 - (bit & 7u64).truncU32() - a
+  (window >> shift) & ((1u32 << a) - 1u32)
+}
+
+// For small FORS trees, take four subtree roots per tree and finish the
+// upper two levels across four trees. The lower traversal still uses
+// contiguous leaf/parent batches within each subtree.
+private fun slhForsSmallTrees(
+  roots: &mut Array<Secret<U8>, 1120>, sig: &mut Slice<Secret<U8>>, emit: Bool,
+  hash: &SlhHash, seed: &Array<Secret<U8>, 32>, base: &SlhAddress,
+  digest: &Array<U8, 64>, p: &SlhParams
+) {
+  val n = hash.n
+  if (n > 32u64 || p.k > 35u64 || p.a < 5u32 || p.a > 9u32) { return }
+  val low = p.a -% 2u32
+  val span = 1u32 << (low & 31u32)
+  val keys: Array<U32, 4> = [base.keyPair; 4]
+  for (group in 0u64 until (p.k +% 3u64) / 4u64) {
+    val firstTree = 4u64 * group
+    var top: Array<Secret<U8>, 512> = [0u8; 512]
+    var targets: Array<U32, 4> = [0u32; 4]
+    var offsets: Array<U64, 4> = [0u64; 4]
+    for (lane in 0u64 until 4u64) {
+      val tree = firstTree +% lane
+      if (tree < p.k) {
+        val first = tree.truncU32() << (p.a & 31u32)
+        val leaf = first +% slhForsIndex(digest, tree, p.a)
+        val off = n +% tree *% (1u64 + p.a.toU64()) *% n
+        offsets[lane] = off +% n
+        targets[lane] = leaf
+        if (emit) {
+          var skLeaf: Array<Secret<U8>, 32> = [0u8; 32]
+          val prf = base.copy(kind = SLH_FORS_PRF, indexOrStep = leaf)
+          slhTweak(skLeaf, hash, prf, seed.sub(0, n), SLH_EMPTY)
+          slhStoreNode(sig, off, skLeaf, n)
+        }
+        for (subtree in 0u64 until 4u64) {
+          val start = first +% subtree.truncU32() *% span
+          slhTreeHash(top.sub(128u64 * lane + 32u64 * subtree, 32), sig, off +% n, emit,
+            hash, seed, base, low, start, leaf, SLH_NO_WOTS_CAPTURE)
+        }
+      }
+    }
+    for (level in 0u32 until 2u32) {
+      val childHeight = low +% level
+      val height = childHeight +% 1u32
+      val heights: Array<U32, 4> = [height; 4]
+      val count = 2u64 >> level
+      if (emit) {
+        for (lane in 0u64 until 4u64) {
+          if (firstTree +% lane < p.k) {
+            val sibling = ((targets[lane] >> (childHeight & 31u32)) ^ 1u32).toU64() & ((count << 1) -% 1u64)
+            var auth: Array<Secret<U8>, 32> = [0u8; 32]
+            auth.copyFrom(top.sub(128u64 * lane + 32u64 * (sibling & 3u64), 32))
+            slhStoreNode(sig, offsets[lane] +% childHeight.toU64() *% n, auth, n)
+          }
+        }
+      }
+      for (pair in 0u64 until count) {
+        if (pair < 2u64) {
+          var left: Array<Secret<U8>, 128> = [0u8; 128]
+          var right: Array<Secret<U8>, 128> = [0u8; 128]
+          var indices: Array<U32, 4> = [0u32; 4]
+          for (lane in 0u64 until 4u64) {
+            val source = 128u64 * lane + 64u64 * pair
+            left.sub(32u64 * lane, 32).copyFrom(top.sub(source, 32))
+            right.sub(32u64 * lane, 32).copyFrom(top.sub(source + 32u64, 32))
+            indices[lane] = ((firstTree +% lane) *% count +% pair).truncU32()
+          }
+          val addrs = SlhBatchAddress(base, keys, heights, indices)
+          val three = p.k -% firstTree == 3u64
+          slhTweakBatch4(left, hash, addrs, right, true, three)
+          for (lane in 0u64 until 4u64) {
+            top.sub(128u64 * lane + 32u64 * pair, 32).copyFrom(left.sub(32u64 * lane, 32))
+          }
+        }
+      }
+    }
+    for (lane in 0u64 until 4u64) {
+      val tree = firstTree +% lane
+      val off = tree *% n
+      if (tree < p.k && off <= 1120u64 && n <= 1120u64 - off) {
+        roots.sub(off, n).copyFrom(top.sub(128u64 * lane, n))
+      }
+    }
+  }
+}
+
+// FORS signs all k trees in signature order. The same traversal can freshly
+// derive their roots from SK.seed for the hardened signing path.
+private fun slhForsSign(
+  out: &mut Array<Secret<U8>, 32>, sig: &mut Slice<Secret<U8>>, emit: Bool,
+  hash: &SlhHash, seed: &Array<Secret<U8>, 32>, base: &SlhAddress,
+  digest: &Array<U8, 64>, p: &SlhParams
+) {
+  val n = hash.n
+  if (n > 32u64 || p.k > 35u64) { return }
+  var roots: Array<Secret<U8>, 1120> = [0u8; 1120]
+  if (p.a <= 9u32) {
+    slhForsSmallTrees(roots, sig, emit, hash, seed, base, digest, p)
+  } else {
+    for (tree in 0u64 until p.k) {
+      val first = tree.truncU32() << (p.a & 31u32)
+      val leaf = first +% slhForsIndex(digest, tree, p.a)
+      val off = n +% tree *% (1u64 + p.a.toU64()) *% n
+      var node: Array<Secret<U8>, 32> = [0u8; 32]
+      if (emit) {
+        val prf = base.copy(kind = SLH_FORS_PRF, indexOrStep = leaf)
+        slhTweak(node, hash, prf, seed.sub(0, n), SLH_EMPTY)
+        slhStoreNode(sig, off, node, n)
+      }
+      slhTreeHash(node, sig, off +% n, emit, hash, seed, base, p.a, first, leaf, SLH_NO_WOTS_CAPTURE)
+      val rootOff = tree *% n
+      if (rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
+        roots.sub(rootOff, n).copyFrom(node.sub(0, n))
+      }
+    }
+  }
+  val addr = base.copy(kind = SLH_FORS_ROOTS)
+  val bytes = p.k *% n
+  if (bytes <= 1120u64) { slhTweak(out, hash, addr, roots.sub(0, bytes), SLH_EMPTY) }
+}
+
+private fun slhForsFromSig(
+  out: &mut Array<Secret<U8>, 32>, sig: &Slice<Secret<U8>>, hash: &SlhHash, base: &SlhAddress,
+  digest: &Array<U8, 64>, p: &SlhParams
+) {
+  val n = hash.n
+  if (n > 32u64 || p.k > 35u64) { return }
+  var roots: Array<Secret<U8>, 1120> = [0u8; 1120]
+  for (group in 0u64 until (p.k +% 3u64) / 4u64) {
+    val first = 4u64 * group
+    var indices: Array<U32, 4> = [0u32; 4]
+    var offsets: Array<U64, 4> = [0u64; 4]
+    var nodes: Array<Secret<U8>, 128> = [0u8; 128]
+    for (lane in 0u64 until 4u64) {
+      val tree = first +% lane
+      if (tree < p.k) {
+        indices[lane] = (tree.truncU32() << (p.a & 31u32)) +% slhForsIndex(digest, tree, p.a)
+        val off = n +% tree *% (1u64 + p.a.toU64()) *% n
+        offsets[lane] = off
+        slhReadNode(nodes.sub(32u64 * lane, 32), sig, off, n)
+      }
+    }
+    val keys: Array<U32, 4> = [base.keyPair; 4]
+    val leaves = SlhBatchAddress(base, keys, [0u32; 4], indices)
+    val three = p.k -% first == 3u64
+    slhTweakBatch4(nodes, hash, leaves, SLH_EMPTY_BATCH, false, three)
+    for (level in 0u32 until p.a) {
+      var right: Array<Secret<U8>, 128> = [0u8; 128]
+      for (lane in 0u64 until 4u64) {
+        val slot = 32u64 * lane
+        val off = offsets[lane] +% (level.toU64() + 1u64) *% n
+        if ((indices[lane] & 1u32) == 0u32) {
+          slhReadNode(right.sub(slot, 32), sig, off, n)
+        } else {
+          right.sub(slot, 32).copyFrom(nodes.sub(slot, 32))
+          slhReadNode(nodes.sub(slot, 32), sig, off, n)
+        }
+        indices[lane] = indices[lane] >> 1
+      }
+      val heights: Array<U32, 4> = [level +% 1u32; 4]
+      val parents = SlhBatchAddress(base, keys, heights, indices)
+      slhTweakBatch4(nodes, hash, parents, right, true, three)
+    }
+    for (lane in 0u64 until 4u64) {
+      val tree = first +% lane
+      val rootOff = tree *% n
+      if (tree < p.k && rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
+        roots.sub(rootOff, n).copyFrom(nodes.sub(32u64 * lane, n))
+      }
+    }
+  }
+  val addr = base.copy(kind = SLH_FORS_ROOTS)
+  val bytes = p.k *% n
+  if (bytes <= 1120u64) { slhTweak(out, hash, addr, roots.sub(0, bytes), SLH_EMPTY) }
+}
+
+private fun slhVerifyMessage(
+  root: &Slice<Secret<U8>>, hash: &SlhHash, prefix: &Bytes, msg: &Slice<Secret<U8>>, sig: &Slice<Secret<U8>>,
+  p: &SlhParams
+): Bool {
+  val n = p.n
+  if (n > 32u64 || root.len < n || sig.len < n) { return false }
+  var digest: Array<U8, 64> = [0u8; 64]
+  slhHashMessage(digest, hash, p.m, sig.sub(0, n), root, prefix, msg)
+  val indices = slhIndices(digest, p)
+  var tree = indices.tree
+  var leaf = indices.leaf
+  val base = SlhAddress(0, tree, SLH_FORS_TREE, leaf, 0, 0)
+  var node: Array<Secret<U8>, 32> = [0u8; 32]
+  slhForsFromSig(node, sig, hash, base, digest, p)
+  var off = n +% p.k *% (1u64 + p.a.toU64()) *% n
+  val wotsBytes = (2u64 * n + 3u64) *% n
+  val authBytes = p.hp.toU64() *% n
+  val shift = p.hp & 31u32
+  val leafMask = (1u32 << shift) -% 1u32
+  for (layer in 0u32 until p.d) {
+    val wots = SlhAddress(layer, tree, SLH_WOTS_HASH, leaf, 0, 0)
+    val message = node
+    slhWotsFromSig(node, sig, off, hash, wots, message)
+    val addr = SlhAddress(layer, tree, SLH_TREE, 0, 0, 0)
+    slhRootFromAuth(node, sig, off +% wotsBytes, hash, addr, p.hp, leaf)
+    off = off +% wotsBytes +% authBytes
+    leaf = tree.truncU32() & leafMask
+    tree = tree >> shift
+  }
+  declassify(slhNodeDiff(node, root, n) == 0u8)
+}
+
+private fun slhSignMessage(
+  sig: &mut Slice<Secret<U8>>, sk: &Slice<Secret<U8>>, prefix: &Bytes, msg: &Slice<Secret<U8>>,
+  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool, hardened: Bool
+): Bool {
+  val n = p.n
+  if (n > 32u64 || sk.len < 4u64 * n || randomness.len < n || sig.len < n) { return false }
+  val hash = slhHashInit(n, shake, sk.sub(2u64 * n, n))
+  var optRand: Array<Secret<U8>, 32> = [0u8; 32]
+  var seed: Array<Secret<U8>, 32> = [0u8; 32]
+  seed.sub(0, n).copyFrom(sk.sub(0, n))
+  if (hedged) {
+    optRand.sub(0, n).copyFrom(randomness.sub(0, n))
+  } else {
+    optRand.copyFrom(hash.seed)
+  }
+  var r: Array<Secret<U8>, 32> = [0u8; 32]
+  slhPrfMessage(r, hash, sk.sub(n, n), optRand.sub(0, n), prefix, msg)
+  slhStoreNode(sig, 0u64, r, n)
+  var digest: Array<U8, 64> = [0u8; 64]
+  slhHashMessage(digest, hash, p.m, sig.sub(0, n), sk.sub(3u64 * n, n), prefix, msg)
+  val indices = slhIndices(digest, p)
+  var tree = indices.tree
+  var leaf = indices.leaf
+  val base = SlhAddress(0, tree, SLH_FORS_TREE, leaf, 0, 0)
+  var node: Array<Secret<U8>, 32> = [0u8; 32]
+  var twin: Array<Secret<U8>, 32> = [0u8; 32]
+  var noSig: Array<Secret<U8>, 0> = []
+  var diff: Secret<U8> = 0u8
+  slhForsSign(node, sig, true, hash, seed, base, digest, p)
+  // Check the independently generated FORS key before the first WOTS+ layer.
+  if (hardened) {
+    slhForsSign(twin, noSig, false, hash, seed, base, digest, p)
+    diff = diff | slhNodeDiff(node, twin, n)
+    if (declassify(diff != 0u8)) { return false }
+  }
+  var off = n +% p.k *% (1u64 + p.a.toU64()) *% n
+  val wotsBytes = (2u64 * n + 3u64) *% n
+  val authBytes = p.hp.toU64() *% n
+  val shift = p.hp & 31u32
+  val leafMask = (1u32 << shift) -% 1u32
+  for (layer in 0u32 until p.d) {
+    var digits: Array<Secret<U8>, 67> = [0u8; 67]
+    slhWotsDigits(digits, node, n)
+    val capture = SlhWotsCapture(true, off, digits)
+    val addr = SlhAddress(layer, tree, SLH_TREE, 0, 0, 0)
+    slhTreeHash(node, sig, off +% wotsBytes, true, hash, seed, addr, p.hp, 0, leaf, capture)
+    if (hardened) {
+      if (layer +% 1u32 == p.d) {
+        // At the top the public key commits to the expected root.
+        diff = diff | slhNodeDiff(node, sk.sub(3u64 * n, n), n)
+      } else {
+        slhTreeHash(twin, noSig, 0, false, hash, seed, addr, p.hp, 0, 0, SLH_NO_WOTS_CAPTURE)
+        diff = diff | slhNodeDiff(node, twin, n)
+      }
+      if (declassify(diff != 0u8)) { return false }
+    }
+    off = off +% wotsBytes +% authBytes
+    leaf = tree.truncU32() & leafMask
+    tree = tree >> shift
+  }
+  // Recompute R and verify the finished signature against the embedded PK.
+  if (hardened) {
+    slhPrfMessage(twin, hash, sk.sub(n, n), optRand.sub(0, n), prefix, msg)
+    diff = diff | slhNodeDiff(twin, sig.sub(0, n), n)
+    if (declassify(diff != 0u8)) { return false }
+    return slhVerifyMessage(sk.sub(3u64 * n, n), hash, prefix, msg, sig, p)
+  }
+  true
+}
+
+fun slhKeygen(
+  pk: &mut Bytes, sk: &mut Slice<Secret<U8>>, skSeed: &Slice<Secret<U8>>,
+  skPrf: &Slice<Secret<U8>>, pkSeed: &Bytes, p: &SlhParams, shake: Bool
+) {
+  val n = p.n
+  if (n > 32u64 || pk.len < 2u64 * n || sk.len < 4u64 * n
+    || skSeed.len < n || skPrf.len < n || pkSeed.len < n) { return }
+  val hash = slhHashInit(n, shake, pkSeed)
+  var seed: Array<Secret<U8>, 32> = [0u8; 32]
+  seed.sub(0, n).copyFrom(skSeed.sub(0, n))
+  var root: Array<Secret<U8>, 32> = [0u8; 32]
+  var noSig: Array<Secret<U8>, 0> = []
+  val addr = SlhAddress(p.d -% 1u32, 0, SLH_TREE, 0, 0, 0)
+  slhTreeHash(root, noSig, 0, false, hash, seed, addr, p.hp, 0, 0, SLH_NO_WOTS_CAPTURE)
+  sk.sub(0, n).copyFrom(seed.sub(0, n))
+  sk.sub(n, n).copyFrom(skPrf.sub(0, n))
+  sk.sub(2u64 * n, n).copyFrom(hash.seed.sub(0, n))
+  sk.sub(3u64 * n, n).copyFrom(root.sub(0, n))
+  slhWriteNode(pk, 0, hash.seed, n)
+  slhWriteNode(pk, n, root, n)
+}
+
+fun slhSign(
+  sig: &mut Bytes, sk: &Slice<Secret<U8>>, msg: &Bytes, ctx: &Bytes, ph: U8,
+  randomness: &Slice<Secret<U8>>, hedged: Bool, p: &SlhParams, shake: Bool, mode: U8, hardened: Bool
+): Bool {
+  if (ctx.len > 255u64 || (mode == SLH_PREHASH && (ph < 1u8 || ph > 12u8))) {
+    if (hardened) { sig.fill(0u8) }
+    return false
+  }
+  var prefix: Array<U8, 268> = [0u8; 268]
+  val size = slhMessagePrefix(prefix, ctx, mode, ph)
+  if (size > 268u64) {
+    if (hardened) { sig.fill(0u8) }
+    return false
+  }
+  val sizeSig = sig.len
+  if (sizeSig > 49856u64) {
+    if (hardened) { sig.fill(0u8) }
+    return false
+  }
+  // 49,856 bytes is the longest FIPS 205 signature. Keep all intermediate
+  // elements secret until the signer has finished its release checks.
+  var candidate: Array<Secret<U8>, 49856> = [0u8; 49856]
+  var ok = false
+  if (mode == SLH_PREHASH) {
+    var digest: Array<Secret<U8>, 64> = [0u8; 64]
+    val n = slhPrehash(digest, msg, ph)
+    if (n <= 64u64) {
+      ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), digest.sub(0, n), randomness, hedged, p, shake, hardened)
+    }
+  } else {
+    ok = slhSignMessage(candidate.sub(0, sizeSig), sk, prefix.sub(0, size), msg, randomness, hedged, p, shake, hardened)
+  }
+  if (ok) {
+    for (i in 0u64 until sizeSig) {
+      if (i < 49856u64) { sig[i] = declassify(candidate[i]) }
+    }
+  } else if (hardened) {
+    sig.fill(0u8)
+  }
+  ok
+}
+
+fun slhVerify(
+  pk: &Bytes, msg: &Bytes, ctx: &Bytes, ph: U8, sig: &Bytes,
+  p: &SlhParams, shake: Bool, mode: U8
+): Bool {
+  if (ctx.len > 255u64 || (mode == SLH_PREHASH && (ph < 1u8 || ph > 12u8))) { return false }
+  val n = p.n
+  if (n > 32u64 || n > pk.len || n > pk.len - n) { return false }
+  val hash = slhHashInit(n, shake, pk.sub(0, n))
+  var prefix: Array<U8, 268> = [0u8; 268]
+  val size = slhMessagePrefix(prefix, ctx, mode, ph)
+  if (size > 268u64) { return false }
+  if (mode == SLH_PREHASH) {
+    var digest: Array<Secret<U8>, 64> = [0u8; 64]
+    val prehashLen = slhPrehash(digest, msg, ph)
+    if (prehashLen > 64u64) { return false }
+    return slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), digest.sub(0, prehashLen), sig, p)
+  }
+  slhVerifyMessage(pk.sub(n, n), hash, prefix.sub(0, size), msg, sig, p)
+}
