@@ -1,0 +1,373 @@
+/* From the repo root (run ASan/UBSan and TSan separately):
+ * cc -std=c11 -O1 -g -Wall -Wextra -Werror -pthread -Ibindings/c -Idist \
+ *   -fsanitize=address,undefined bindings/c/tests/test_slhdsa_signer_mock.c -o /tmp/test-slh
+ * /tmp/test-slh
+ * Repeat with -fsanitize=thread.
+ */
+#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <stddef.h>
+
+static void expect_bytes(const uint8_t *buf, size_t len, uint8_t value) {
+  for (size_t i = 0; i < len; ++i) assert(buf[i] == value);
+}
+
+/* Interpose on this translation unit only. Check the full allocation at
+ * free, including constructor rollback, and count successful starts/joins. */
+static size_t allocated_bytes;
+static int live_workers, starts_before_failure = -1;
+static bool fail_alloc;
+static void *mock_alloc(size_t alignment, size_t bytes) {
+  assert(bytes % alignment == 0 && allocated_bytes == 0);
+  if (fail_alloc) return NULL;
+  void *p = aligned_alloc(alignment, bytes);
+  assert(p);
+  allocated_bytes = bytes;
+  return p;
+}
+static void mock_free(void *p) {
+  assert(allocated_bytes && !live_workers);
+  expect_bytes(p, allocated_bytes, 0);
+  allocated_bytes = 0;
+  free(p);
+}
+/* Hold one worker outside the pool across several whole generations. A
+ * dispatch that waits for every worker will hit the timed wait below. */
+static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t start_cond = PTHREAD_COND_INITIALIZER;
+static bool delay_start;
+static void *(*delayed_entry)(void *);
+static void *delayed_worker(void *arg) {
+  struct timespec deadline;
+  assert(timespec_get(&deadline, TIME_UTC) == TIME_UTC);
+  deadline.tv_sec += 15;
+  pthread_mutex_lock(&start_lock);
+  while (delay_start) assert(!pthread_cond_timedwait(&start_cond, &start_lock, &deadline));
+  pthread_mutex_unlock(&start_lock);
+  return delayed_entry(arg);
+}
+static int mock_start(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) {
+  if (starts_before_failure == 0) return EAGAIN;
+  if (starts_before_failure > 0) --starts_before_failure;
+  if (delay_start) {
+    assert(!live_workers);
+    delayed_entry = fn;
+    fn = delayed_worker;
+  }
+  int rc = pthread_create(t, a, fn, arg);
+  if (rc == 0) ++live_workers;
+  return rc;
+}
+static int mock_join(pthread_t t, void **value) {
+  int rc = pthread_join(t, value);
+  assert(rc == 0 && live_workers > 0);
+  --live_workers;
+  return rc;
+}
+#define aligned_alloc mock_alloc
+#define free mock_free
+#define pthread_create mock_start
+#define pthread_join mock_join
+#include "clever_pq_signer.c"
+#undef pthread_join
+#undef pthread_create
+#undef free
+#undef aligned_alloc
+
+/* Independent golden dimensions for the five kernel stubs. */
+typedef struct {
+  unsigned n, d, h, a, k, f, x, fr, xr, sig;
+} Spec;
+static const Spec specs[] = {
+  {16,7,9,12,14,4,16,208,112,7856}, {16,22,3,6,33,1,1,144,80,17088},
+  {24,7,9,14,17,16,16,312,168,16224}, {24,22,3,8,33,1,1,264,120,35664},
+  {32,8,8,14,22,16,8,416,224,29792}, {32,17,4,9,35,1,1,384,192,49856}
+};
+static Spec spec(uint8_t set) { assert(set >= 1 && set <= 12); return specs[(set - 1) % 6]; }
+static unsigned wots(Spec p) { return (2 * p.n + 3) * p.n; }
+static uint8_t mark(unsigned i) { return (uint8_t)(1 + i % 251); }
+static void keygen(unsigned n, uint8_t *pk, uint8_t *sk, const uint8_t *a, const uint8_t *b,
+                   const uint8_t *c) {
+  memcpy(pk, c, n);
+  for (unsigned i = 0; i < n; ++i) pk[n+i] = a[i] ^ c[i];
+  memcpy(sk, a, n);
+  memcpy(sk+n, b, n);
+  memcpy(sk+2*n, pk, 2*n);
+}
+#define MOCK_KG(tag, n) void pq_slhdsa_##tag##_keygen_internal(uint8_t *pk, uint8_t *sk, \
+  const uint8_t *a, const uint8_t *b, const uint8_t *c) { keygen(n, pk, sk, a, b, c); }
+#define BOTH(shape, n) MOCK_KG(sha2_##shape, n) MOCK_KG(shake_##shape, n)
+BOTH(128s, 16) BOTH(128f, 16) BOTH(192s, 24) BOTH(192f, 24) BOTH(256s, 32) BOTH(256f, 32)
+#undef BOTH
+#undef MOCK_KG
+
+enum Fault { CLEAN, PREP, FORS, TREE, REDUCE, WOTS, RELEASE, BUILD, LINK };
+static enum Fault fault;
+static atomic_bool gate_enabled;
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static unsigned arrived;
+static bool opened;
+/* Each successful prepare resets the independent once-per-job counters.
+ * Cache jobs additionally test per-entry ownership via zeroed output rows. */
+static atomic_uint fors_hits[352], tree_hits[112], wots_hits[22];
+#define IN(x) const uint8_t *x, uint64_t x##_len
+#define OUT(x) uint8_t *x, uint64_t x##_len
+
+bool slhdsa_prepare(uint8_t set, uint8_t layers, bool hedged, IN(sk), IN(msg), IN(ctx),
+                    IN(addrnd), OUT(plan)) {
+  Spec p = spec(set);
+  assert(sk && sk_len == 4*p.n && msg && ctx && ctx_len <= 255 && addrnd && addrnd_len == p.n);
+  assert(plan && plan_len == 96 && layers <= 2);
+  if (!hedged) expect_bytes(addrnd, p.n, 0);
+  expect_bytes(plan, plan_len, 0);
+  for (unsigned i = 0; i < p.k*p.f; ++i) atomic_store(&fors_hits[i], 0);
+  for (unsigned i = 0; i < (p.d-layers)*p.x; ++i) atomic_store(&tree_hits[i], 0);
+  for (unsigned i = 0; i < p.d; ++i) atomic_store(&wots_hits[i], 0);
+  plan[0] = 1;
+  plan[1] = set;
+  plan[2] = layers;
+  plan[3] = hedged;
+  plan[4] = (msg_len ? msg[0] : 0) ^ (ctx_len ? ctx[0] : 0) ^ addrnd[0];
+  return fault != PREP;
+}
+
+bool slhdsa_fors_job(uint8_t set, IN(sk), IN(plan), uint32_t tree, uint32_t part, OUT(row)) {
+  Spec p = spec(set);
+  assert(sk && sk_len == 4*p.n && plan_len == 96 && plan[1] == set);
+  assert(tree < p.k && part < p.f && row_len == p.fr);
+  unsigned id = tree*p.f + part;
+  assert(atomic_fetch_add(&fors_hits[id], 1) == 0);
+  if (atomic_load(&gate_enabled)) {
+    pthread_mutex_lock(&gate);
+    if (!opened) {
+      ++arrived;
+      pthread_cond_broadcast(&changed);
+      while (!opened) pthread_cond_wait(&changed, &gate);
+    }
+    pthread_mutex_unlock(&gate);
+  }
+  memset(row, mark(id), row_len);
+  return fault != FORS || id != 0;
+}
+
+bool slhdsa_xmss_job(uint8_t set, uint8_t phase, IN(sk), IN(plan), uint32_t layer,
+                     uint32_t part, IN(wots_input), OUT(row)) {
+  Spec p = spec(set);
+  assert(sk && sk_len == 4*p.n && plan_len == 96 && plan[1] == set && wots_input);
+  if (phase == 0) {
+    assert(layer < p.d-plan[2] && part < p.x && !wots_input_len && row_len == p.xr);
+    unsigned id = layer*p.x + part;
+    assert(atomic_fetch_add(&tree_hits[id], 1) == 0);
+    memset(row, mark(id), row_len);
+    return fault != TREE || id != 0;
+  }
+  assert(phase == 1 && layer < p.d-(plan[2] == 2) && part == 0 && wots_input_len == p.n);
+  assert(atomic_fetch_add(&wots_hits[layer], 1) == 0);
+  expect_bytes(wots_input, p.n, mark(layer));
+  assert(row_len == wots(p));
+  expect_bytes(row, row_len, plan[4]);
+  memset(row, mark(layer), row_len);
+  return fault != WOTS || layer != 0;
+}
+
+bool slhdsa_cache_build_job(uint8_t set, uint8_t layers, uint8_t phase, IN(sk),
+                            uint32_t entry, IN(link_nodes), OUT(row)) {
+  Spec p = spec(set);
+  unsigned b = 1u << p.h;
+  assert(layers >= 1 && layers <= 2 && sk_len == 4*p.n && link_nodes);
+  expect_bytes(row, row_len, 0);
+  if (!phase) {
+    assert(entry < (layers == 2 ? b+1 : 1) && !link_nodes_len && row_len == (2*b-1)*p.n);
+    memset(row, mark(entry), row_len);
+    if (entry == 0) {
+      memcpy(row, sk + 3*p.n, p.n);
+      for (unsigned i = 0; i < b; ++i) memset(row + (b-1+i)*p.n, mark(i+17), p.n);
+    }
+    return fault != BUILD || entry != 0;
+  }
+  assert(phase == 1 && layers == 2 && entry < b && link_nodes_len == 2*p.n && row_len == wots(p));
+  expect_bytes(link_nodes, p.n, mark(entry+1));
+  expect_bytes(link_nodes+p.n, p.n, mark(entry+17));
+  memset(row, mark(entry+3), row_len);
+  return fault != LINK || entry != 0;
+}
+
+bool slhdsa_join_hardened(uint8_t set, uint8_t phase, bool hedged, IN(sk), IN(msg), IN(ctx),
+                          IN(addrnd), IN(plan), IN(fors_rows), IN(xmss_rows), IN(cache),
+                          OUT(inputs), OUT(stage), OUT(sig)) {
+  Spec p = spec(set);
+  unsigned l = plan[2], b = 1u << p.h;
+  assert(plan_len == 96 && plan[1] == set && sk_len == 4*p.n && hedged == (plan[3] != 0));
+  assert(msg && ctx && addrnd && addrnd_len == p.n && stage_len == p.sig);
+  assert(plan[4] == ((msg_len ? msg[0] : 0) ^ (ctx_len ? ctx[0] : 0) ^ addrnd[0]));
+  assert(fors_rows && xmss_rows && cache && inputs && stage && sig);
+  if (phase == 0) {
+    assert(!sig_len && inputs_len == p.d*p.n);
+    assert(fors_rows_len == p.k*p.f*p.fr && xmss_rows_len == (p.d-l)*p.x*p.xr);
+    for (unsigned i = 0; i < p.k*p.f; ++i) expect_bytes(fors_rows+i*p.fr, p.fr, mark(i));
+    for (unsigned i = 0; i < (p.d-l)*p.x; ++i) expect_bytes(xmss_rows+i*p.xr, p.xr, mark(i));
+    size_t tree_bytes = (2*b-1)*p.n, trees = l == 2 ? b+1 : l;
+    assert(cache_len == (l ? 2*p.n + trees*tree_bytes : 0) + (l == 2 ? b*wots(p) : 0));
+    if (l) {
+      assert(!memcmp(cache, sk+2*p.n, 2*p.n));
+      assert(!memcmp(cache+2*p.n, sk+3*p.n, p.n));
+    }
+    if (l == 2)
+      for (unsigned i = 0; i < b; ++i)
+        expect_bytes(cache+2*p.n+trees*tree_bytes+i*wots(p), wots(p), mark(i+3));
+    for (unsigned i = 0; i < p.d; ++i) memset(inputs+i*p.n, mark(i), p.n);
+    memset(stage, plan[4], stage_len);
+    return fault != REDUCE;
+  }
+  assert(phase == 1 && !fors_rows_len && !xmss_rows_len && !cache_len && !inputs_len && sig_len == p.sig);
+  unsigned off = (1+p.k*(1+p.a))*p.n;
+  expect_bytes(stage, off, plan[4]);
+  for (unsigned i = 0; i < p.d; ++i) {
+    expect_bytes(stage+off, wots(p), i < p.d-(l == 2) ? mark(i) : plan[4]);
+    off += wots(p);
+    expect_bytes(stage+off, p.h*p.n, plan[4]);
+    off += p.h*p.n;
+  }
+  assert(off == p.sig);
+  memcpy(sig, stage, sig_len);
+  return fault != RELEASE; /* deliberately dirties the caller output on fault */
+}
+#undef IN
+#undef OUT
+
+static uint8_t sk[128], sig[49857];
+static Signer *make(uint8_t set, unsigned t, unsigned l) {
+  Signer *s = NULL;
+  assert(!clever_slhdsa_signer_new(&s, set, sk, 4*spec(set).n, t, l));
+  assert(allocated_bytes == clever_slhdsa_signer_bytes(set, (uint8_t)l));
+  assert(live_workers == (int)t - 1);
+  return s;
+}
+static void sign_check(Signer *s, bool hedged, int expected) {
+  size_t written = 1;
+  uint8_t msg = 7, ctx[255] = {9}, rnd[32] = {1};
+  Spec p = spec(s->set);
+  memset(sig, 0xca, p.sig+1);
+  int rc = clever_slhdsa_signer_sign(s, hedged ? &msg : NULL, hedged ? 1 : 0,
+                                     ctx, sizeof ctx, hedged ? rnd : NULL, hedged ? p.n : 0,
+                                     sig, p.sig+1, &written);
+  assert(rc == expected && sig[p.sig] == 0xca);
+  assert(written == (rc == 0 ? p.sig : 0));
+  if (rc) expect_bytes(sig, p.sig, 0);
+  else assert(sig[0] == (hedged ? (7 ^ 9 ^ 1) : 9));
+  expect_bytes(s->plan, s->l.work_bytes, 0);
+}
+static void *busy_sign(void *arg) { sign_check(arg, true, 0); return NULL; }
+
+static void contention(Signer *s) {
+  atomic_store(&gate_enabled, true);
+  pthread_t thread;
+  assert(!pthread_create(&thread, NULL, busy_sign, s));
+  pthread_mutex_lock(&gate);
+  struct timespec deadline;
+  assert(timespec_get(&deadline, TIME_UTC) == TIME_UTC);
+  deadline.tv_sec += 15;
+  while (arrived < 4) assert(!pthread_cond_timedwait(&changed, &gate, &deadline));
+  size_t written = 99;
+  uint8_t other[7856];
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, NULL, 0, NULL, 0, other, sizeof other, &written)
+         == CLEVER_SLHDSA_BUSY && written == 0);
+  opened = true;
+  pthread_cond_broadcast(&changed);
+  pthread_mutex_unlock(&gate);
+  assert(!pthread_join(thread, NULL));
+  atomic_store(&gate_enabled, false);
+}
+
+static void bad_args(Signer *s) {
+  uint8_t short_buf[8] = {1,2,3,4,5,6,7,8}, ctx[256] = {0};
+  size_t len = 123;
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, NULL, 0, NULL, 0, short_buf, 7, &len) == -1);
+  expect_bytes(short_buf, 7, 0);
+  assert(short_buf[7] == 8 && len == 0);
+  memset(sig, 0xa5, sizeof sig);
+  len = 123;
+  assert(clever_slhdsa_signer_sign(s, sig+1, 1, NULL, 0, NULL, 0, sig, 7856, &len) == -1);
+  assert(clever_slhdsa_signer_sign(s, (uint8_t *)&len, 1, NULL, 0, NULL, 0, sig, 7856, &len) == -1);
+  assert(clever_slhdsa_signer_sign(s, NULL, 1, NULL, 0, NULL, 0, sig, 7856, &len) == -1);
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, NULL, 0, NULL, 0, (uint8_t *)s, 1, &len) == -1);
+  assert(len == 123);
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, ctx, sizeof ctx, NULL, 0, sig, 7856, &len) == -1);
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, NULL, 0, ctx, 0, sig, 7856, &len) == -1);
+  assert(clever_slhdsa_signer_sign(s, NULL, 0, NULL, 0, NULL, 16, sig, 7856, &len) == -1);
+  expect_bytes(sig, sizeof sig, 0xa5);
+}
+
+int main(void) {
+  for (uint8_t set = 1; set <= 12; ++set) {
+    Spec p = spec(set);
+    for (unsigned i = 0; i < 3*p.n; ++i) sk[i] = mark(i);
+    for (unsigned i = 0; i < p.n; ++i) sk[3*p.n+i] = sk[i] ^ sk[2*p.n+i];
+    for (unsigned l = 0; l <= 2; ++l) {
+      Signer *s = make(set, l == 0 ? 1 : l == 1 ? 4 : 16, l);
+      sign_check(s, false, 0);
+      sign_check(s, true, 0);
+      clever_slhdsa_signer_free(s);
+    }
+  }
+  memset(sk, 0, sizeof sk);
+  for (unsigned t = 1; t <= 18; ++t) {
+    Signer *s = make(2, t, 0);
+    for (unsigned i = 0; i < 8; ++i) sign_check(s, i % 2, 0);
+    clever_slhdsa_signer_free(s);
+  }
+  delay_start = true;
+  Signer *delayed = make(2, 2, 2);
+  for (unsigned i = 0; i < 16; ++i) sign_check(delayed, i % 2, 0);
+  pthread_mutex_lock(&start_lock);
+  delay_start = false;
+  pthread_cond_signal(&start_cond);
+  pthread_mutex_unlock(&start_lock);
+  for (unsigned i = 0; i < 16; ++i) sign_check(delayed, i % 2, 0);
+  clever_slhdsa_signer_free(delayed);
+
+  Signer *s = make(1, 18, 2);
+  contention(s);
+  bad_args(s);
+  for (enum Fault f = PREP; f <= RELEASE; ++f) {
+    fault = f;
+    sign_check(s, true, CLEVER_SLHDSA_FAULT);
+    fault = CLEAN;
+    sign_check(s, false, 0);
+  }
+  s->cache[0] ^= 1;
+  sign_check(s, false, CLEVER_SLHDSA_FAULT);
+  clever_slhdsa_signer_free(s);
+
+  for (enum Fault f = BUILD; f <= LINK; ++f) {
+    fault = f;
+    assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 16, 2) == CLEVER_SLHDSA_FAULT && !s);
+    assert(!allocated_bytes && !live_workers);
+  }
+  fault = CLEAN;
+  sk[63] ^= 1;
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 3, 0) == CLEVER_SLHDSA_FAULT && !s);
+  starts_before_failure = 2;
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 16, 2) == CLEVER_SLHDSA_THREAD_ERROR && !s);
+  assert(!live_workers && !allocated_bytes);
+  fail_alloc = true;
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 1, 0) == CLEVER_SLHDSA_NO_MEMORY && !s);
+  assert(!clever_slhdsa_signer_bytes(0, 0) && !clever_slhdsa_signer_bytes(13, 0) &&
+         !clever_slhdsa_signer_bytes(1, 3));
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 63, 1, 0) == -1 && !s);
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 0, 0) == -1 && !s);
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 19, 0) == -1 && !s);
+  assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 1, 256) == -1 && !s);
+  clever_slhdsa_signer_free(NULL);
+  puts("PASS: all sets/layers, threads 1..18, job spans and claims, barriers, BUSY, faults, rollback and wipes");
+  return 0;
+}
