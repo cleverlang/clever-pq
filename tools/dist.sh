@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# dist/: the drop-in files, regenerated from src/ by the compiler tools/clever.sh runs:
-#   clever_pq.c          verified narrow and wide C, selected by the target's AVX-512 features
-#   clever_pq.h          `clever header` (the exports' prototypes and host obligations)
-#   clever_pq.wasm       `clever wasm --direct --require-noabort` (Clever's verified emitter)
-#   clever_pq.llvm.wasm  `clever wasm --require-noabort` (LLVM SIMD128 route)
+# Build the unified C/header and both Wasm modules with strict validation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 d=${1:-dist}
@@ -12,23 +8,35 @@ export CLEVER_TV=strict
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp -R src clever.toml "$work/"
-sed 's/^const PQ_WIDE_SIMD: Bool = true$/const PQ_WIDE_SIMD: Bool = false/' \
-  src/tuning/simd.clvr > "$work/src/tuning/simd.clvr"
-if cmp -s src/tuning/simd.clvr "$work/src/tuning/simd.clvr"; then
-  echo "dist: could not select the narrow SIMD profile" >&2
-  exit 1
-fi
-tools/clever.sh c src/api.clvr --require-noabort -o "$work/wide.c" >/dev/null
-tools/clever.sh c "$work/src/api.clvr" --require-noabort -o "$work/narrow.c" >/dev/null
+entry="$work/src/api.clvr"
+select_profile() {
+  sed -E "s/^const PQ_SLH_PROFILE: U32 = [012]$/const PQ_SLH_PROFILE: U32 = $1/" \
+    src/tuning/slh.clvr > "$work/src/tuning/slh.clvr"
+  sed -E "s/^const PQ_WIDE_SIMD: Bool = (true|false)$/const PQ_WIDE_SIMD: Bool = $2/" \
+    src/tuning/simd.clvr > "$work/src/tuning/simd.clvr"
+  grep -qx "const PQ_SLH_PROFILE: U32 = $1" "$work/src/tuning/slh.clvr"
+  grep -qx "const PQ_WIDE_SIMD: Bool = $2" "$work/src/tuning/simd.clvr"
+}
+select_profile 1 true
+tools/clever.sh c "$entry" --require-noabort -o "$work/wide.c" >/dev/null
+select_profile 0 false
+tools/clever.sh c "$entry" --require-noabort -o "$work/narrow.c" >/dev/null
+
 {
-  printf '%s\n' '#if defined(__x86_64__) && defined(__AVX512F__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__AVX512VBMI__) && defined(__AVX512VBMI2__)'
-  cat "$work/wide.c"
+  cat <<'CPP'
+#if defined(__x86_64__) && defined(__AVX512F__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VBMI__) && defined(__AVX512VBMI2__) && defined(__SHA__)
+CPP
+  sed '/^ \* .*__builtin_trap():/d' "$work/wide.c"
   printf '%s\n' '#else'
-  cat "$work/narrow.c"
+  sed '/^ \* .*__builtin_trap():/d' "$work/narrow.c"
   printf '%s\n' '#endif'
-} > "$d/clever_pq.c"
-tools/clever.sh header src/api.clvr -o "$d/clever_pq.h"
-tools/clever.sh wasm src/api.clvr --direct --require-noabort -o "$d/clever_pq.wasm" > /dev/null
+} > "$work/clever_pq.c"
+tools/clever.sh header "$entry" -o "$work/clever_pq.h"
+select_profile 2 false
+tools/clever.sh wasm "$entry" --direct --require-noabort -o "$work/clever_pq.wasm" >/dev/null
 CLEVER_WASM_CFLAGS="-O3 -Wl,-z,stack-size=262144" \
-  tools/clever.sh wasm src/api.clvr --require-noabort -o "$d/clever_pq.llvm.wasm" > /dev/null
-echo "dist: $(wc -c < "$d/clever_pq.c" | tr -d ' ') B C, $(wc -c < "$d/clever_pq.wasm" | tr -d ' ') B direct wasm, $(wc -c < "$d/clever_pq.llvm.wasm" | tr -d ' ') B llvm wasm"
+  tools/clever.sh wasm "$entry" --require-noabort -o "$work/clever_pq.llvm.wasm" >/dev/null
+for f in clever_pq.c clever_pq.h clever_pq.wasm clever_pq.llvm.wasm; do
+  mv "$work/$f" "$d/$f"
+done
+ls -lh "$d"/clever_pq.{c,h,wasm,llvm.wasm}
