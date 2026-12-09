@@ -637,3 +637,4 @@ module FkShake(N: U64) {
 
 instance FkShakeN16 = FkShake(16)
 instance FkShakeN24 = FkShake(24)
+instance FkShakeN32 = FkShake(32)

@@ -252,7 +252,7 @@ fun slhWotsLeaves4(
 ) {
   val n = hash.n
   if (n > 32u64) { return }
-  if (PQ_SLH_M5 && three && (n == 16u64 || n == 24u64)) {
+  if (PQ_SLH_M5 && three) {
     slhM5ShakeWotsLeaves3(out.sub(0, 96), hash, seed, address, first, sig, capture, captureLane.toU64())
     return
   }
@@ -339,8 +339,10 @@ fun slhTreeHash(
     val leaves = 1u64 << tileHeight
     // Each tile has 8, 16 or 32 leaves. Use full three-leaf batches
     // where they fit and finish with full four-leaf batches.
-    val triples = if (PQ_SLH_WASM || fors || !hash.shake || leaves == 8u64) { 0u64 }
-      else if (leaves == 16u64) { 4u64 } else { 8u64 }
+    // On M5 a padded three-leaf batch beats a four-leaf one for 8- and 32-leaf tiles.
+    val triples = if (PQ_SLH_WASM || fors || !hash.shake) { 0u64 }
+      else if (leaves == 8u64) { if (PQ_SLH_M5) { 3u64 } else { 0u64 } }
+      else if (leaves == 16u64) { 4u64 } else if (PQ_SLH_M5) { 11u64 } else { 8u64 }
     if (PQ_SLH_ZEN5) {
       if (fors) {
         slhZenForsLeaves(tile, hash, seed, address, start, leaves)
@@ -487,19 +489,21 @@ private fun slhM5ShakeWotsLeaves3(
   a: &SlhAddress, first: U32, sig: &mut Slice<Secret<U8>>, capture: &SlhWotsCapture, lane: U64
 ) {
   val n = hash.n
-  var digits: Array<Secret<U32>, 51> = [0u32; 51]
-  var selected: Array<Secret<U8>, 1224> = [0u8; 1224]
+  var digits: Array<Secret<U32>, 67> = [0u32; 67]
+  var selected: Array<Secret<U8>, 2144> = [0u8; 2144]
   if (lane < 3u64) {
-    for (i in 0u64 until 51u64) { digits[i] = capture.digits[i].toU32() }
+    for (i in 0u64 until 67u64) { digits[i] = capture.digits[i].toU32() }
   }
   if (n == 16u64) {
     FkShakeN16.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 560), digits.sub(0, 35), lane)
+  } else if (n == 24u64) {
+    FkShakeN24.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 1224), digits.sub(0, 51), lane)
   } else {
-    FkShakeN24.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected, digits, lane)
+    FkShakeN32.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected, digits, lane)
   }
   val len = (2u64 *% n +% 3u64) *% n
   val off = capture.offset
-  if (lane < 3u64 && off <= sig.len && len <= sig.len - off && len <= 1224u64) {
+  if (lane < 3u64 && off <= sig.len && len <= sig.len - off && len <= 2144u64) {
     sig.sub(off, len).copyFrom(selected.sub(0, len))
   }
 }
