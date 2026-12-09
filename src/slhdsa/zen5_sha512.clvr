@@ -296,8 +296,8 @@ fun z512HBody8N24(out: &mut Array<Secret<U64>, 24>, mid: &Array<Secret<U64>, 8>,
   val e78 = (((w78 +% Vec<U64, 8>.splat(0x5fcb6fab3ad6faecu64)) +% e74) +% a74) +% (e75 ^ (e77 & (e76 ^ e75))) +% z512Sigma3(e77)
   val a78 = (((e78 -% a74) +% ((a77 & a76) | ((a77 | a76) & a75))) +% z512Sigma2(a77))
   val w79 = z512Sigma1(w77) +% w72 +% z512Sigma0(w64) +% w63
-  val e79 = (((w79 +% Vec<U64, 8>.splat(0x6c44198c4a475817u64)) +% e75) +% a75) +% (e76 ^ (e78 & (e77 ^ e76))) +% z512Sigma3(e78)
-  val a79 = (((e79 -% a75) +% ((a78 & a77) | ((a78 | a77) & a76))) +% z512Sigma2(a78))
+  val t79 = (w79 +% Vec<U64, 8>.splat(0x6c44198c4a475817u64)) +% e75 +% (e76 ^ (e78 & (e77 ^ e76))) +% z512Sigma3(e78)
+  val a79 = ((t79 +% ((a78 & a77) | ((a78 | a77) & a76))) +% z512Sigma2(a78))
   (a79 +% Vec<U64, 8>.splat(mid[0])).store(out, 0)
   (a78 +% Vec<U64, 8>.splat(mid[1])).store(out, 8)
   (a77 +% Vec<U64, 8>.splat(mid[2])).store(out, 16)
@@ -557,8 +557,8 @@ fun z512HBody8N32(out: &mut Array<Secret<U64>, 32>, mid: &Array<Secret<U64>, 8>,
   val e78 = (((w78 +% Vec<U64, 8>.splat(0x5fcb6fab3ad6faecu64)) +% e74) +% a74) +% (e75 ^ (e77 & (e76 ^ e75))) +% z512Sigma3(e77)
   val a78 = (((e78 -% a74) +% ((a77 & a76) | ((a77 | a76) & a75))) +% z512Sigma2(a77))
   val w79 = z512Sigma1(w77) +% w72 +% z512Sigma0(w64) +% w63
-  val e79 = (((w79 +% Vec<U64, 8>.splat(0x6c44198c4a475817u64)) +% e75) +% a75) +% (e76 ^ (e78 & (e77 ^ e76))) +% z512Sigma3(e78)
-  val a79 = (((e79 -% a75) +% ((a78 & a77) | ((a78 | a77) & a76))) +% z512Sigma2(a78))
+  val t79 = (w79 +% Vec<U64, 8>.splat(0x6c44198c4a475817u64)) +% e75 +% (e76 ^ (e78 & (e77 ^ e76))) +% z512Sigma3(e78)
+  val a79 = ((t79 +% ((a78 & a77) | ((a78 | a77) & a76))) +% z512Sigma2(a78))
   (a79 +% Vec<U64, 8>.splat(mid[0])).store(out, 0)
   (a78 +% Vec<U64, 8>.splat(mid[1])).store(out, 8)
   (a77 +% Vec<U64, 8>.splat(mid[2])).store(out, 16)

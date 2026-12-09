@@ -315,7 +315,12 @@ private fun slhSignMessage(
   val authBytes = p.hp.toU64() *% n
   val shift = p.hp & 31u32
   val leafMask = slhLeafMask(p.hp)
+  // The Zen 5 verifier can recover the independent chains of all layers together.
+  var inputs: Array<Secret<U8>, 704> = [0u8; 704]
   for (layer in 0u32 until p.d) {
+    if (PQ_SLH_ZEN5 && layer < 22u32) {
+      inputs.sub(32u64 * layer.toU64(), 32).copyFrom(node)
+    }
     var digits: Array<Secret<U8>, 67> = [0u8; 67]
     slhWotsDigits(digits, node, n)
     val capture = SlhWotsCapture(true, off, digits)
@@ -335,7 +340,11 @@ private fun slhSignMessage(
   }
   // Confirm the staged randomizer before the candidate verifier rehashes it.
   if (declassify(slhNodeDiff(r, sig.sub(0, n), n) != 0u8)) { return false }
-  slhVerifyMessage(sk.sub(3u64 * n, n), hash, prefix, msg, sig, p, true)
+  if (PQ_SLH_ZEN5) {
+    slhZenVerifyCandidate(sk, hash, prefix, msg, sig, p, inputs)
+  } else {
+    slhVerifyMessage(sk.sub(3u64 * n, n), hash, prefix, msg, sig, p, true)
+  }
 }
 
 fun slhKeygen(
