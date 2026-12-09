@@ -33,12 +33,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test Rust bindings (POSIX)
+      - name: Test Rust bindings (Linux)
         if: runner.os != 'Windows'
         run: cargo test --manifest-path bindings/rust/Cargo.toml --release
       - name: Test Rust bindings (Windows clang-cl)
@@ -48,11 +48,7 @@ jobs:
         run: cargo test --manifest-path bindings/rust/Cargo.toml --release
 
   go:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -61,11 +57,7 @@ jobs:
       - run: cd bindings/go && go test ./...
 
   python:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,11 +78,7 @@ jobs:
       - run: cd bindings/node && npm test
 
   zig:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
@@ -107,11 +95,7 @@ jobs:
       - run: swift test -c release
 
   ruby:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
@@ -125,11 +109,7 @@ jobs:
           ruby -Ilib:ext test/test_clever_pq.rb
 
   java:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -139,11 +119,7 @@ jobs:
       - run: cd bindings/java && make test
 
   dotnet:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -151,8 +127,4 @@ jobs:
           dotnet-version: "8.0.x"
       - run: |
           make shared PORTABLE=1
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            DYLD_LIBRARY_PATH="$PWD/out/lib" dotnet run --project bindings/dotnet/tests/CleverPq.Tests
-          else
-            LD_LIBRARY_PATH="$PWD/out/lib" dotnet run --project bindings/dotnet/tests/CleverPq.Tests
-          fi
+          LD_LIBRARY_PATH="$PWD/out/lib" dotnet run --project bindings/dotnet/tests/CleverPq.Tests

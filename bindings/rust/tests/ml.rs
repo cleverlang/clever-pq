@@ -10,6 +10,7 @@ type Vector = HashMap<String, String>;
 fn vectors(name: &str) -> Vec<Vector> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors").join(name);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let text = text.replace("\r\n", "\n");
     text.split("\n\n")
         .map(|stanza| {
             stanza

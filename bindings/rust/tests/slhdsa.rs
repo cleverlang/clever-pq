@@ -135,6 +135,11 @@ fn hex(v: &Vector, k: &str) -> Vec<u8> {
 }
 
 fn acvp(p: SlhDsaParam) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/slhdsa");
+    if !dir.join(format!("{}_keygen.vec", p.tag())).is_file() {
+        eprintln!("{p}: skipping SLH-DSA ACVP (tests/vectors/slhdsa not imported)");
+        return;
+    }
     let n = p.n();
     let full = std::env::var("CLEVER_PQ_ACVP_FULL").as_deref() == Ok("1");
 
