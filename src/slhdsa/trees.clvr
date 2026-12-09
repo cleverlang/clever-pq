@@ -316,7 +316,7 @@ fun slhTreeHash(
   val n = hash.n
   if (n > 32u64 || height < 3u32 || height > 14u32) { return }
   val fors = address.kind == SLH_FORS_TREE
-  if (PQ_SLH_ZEN5 && fors && (hash.shake || n != 16u64)) {
+  if (PQ_SLH_ZEN5 && fors) {
     slhZenForsTreeHash(out, sig, authOff, writeAuth, hash, seed, address, height, first, target)
     return
   }
@@ -342,9 +342,7 @@ fun slhTreeHash(
     val triples = if (PQ_SLH_WASM || fors || !hash.shake || leaves == 8u64) { 0u64 }
       else if (leaves == 16u64) { 4u64 } else { 8u64 }
     if (PQ_SLH_ZEN5) {
-      if (fors) {
-        slhZenForsLeaves(tile, hash, seed, address, start, leaves)
-      } else if (hash.shake) {
+      if (hash.shake) {
         for (batch in 0u64 until leaves / 8u64) {
           if (batch < 4u64) {
             val leaf = start +% (batch.truncU32() << 3)

@@ -623,3 +623,44 @@ fun zshake_wots_leaves8_n32(out: &mut Array<Secret<U64>, 32>, pk: &Array<Secret<
   }
   zshake_tfinal8_n32(out, sponge.lanes, pos[0])
 }
+
+// The candidate can cross a layer boundary within a batch, so all four
+// address words are lane-specific. Keep each digest word transposed.
+module SlhZenShakeRecover(WORDS: U64) {
+  @noabort(strict)
+  fun run(nodes: &mut Array<Secret<U64>, 32>, pk: &Array<Secret<U8>, 32>,
+    address: &Array<U64, 32>, starts: &Array<Secret<U64>, 8>
+  ) {
+    var sponge = ZShakeState([0u64; 200])
+    val start = Vec<U64, 8>.load(starts, 0)
+    var chain = Vec<U64, 8>.load(address, 24)
+    for (step in 0u64 until 15u64) {
+      val zero = (2u64 * WORDS + 5u64) * 8u64
+      sponge.lanes.sub(zero, 128u64 - zero).fill(0u64)
+      sponge.lanes.sub(136, 64).fill(0u64)
+      for (word in 0u64 until WORDS) {
+        Vec<U64, 8>.splat(pk.loadLe64(8u64 * word)).store(sponge.lanes, 8u64 * word)
+      }
+      Vec<U64, 8>.load(address, 0).store(sponge.lanes, 8u64 * WORDS)
+      Vec<U64, 8>.load(address, 8).store(sponge.lanes, 8u64 * (WORDS + 1u64))
+      Vec<U64, 8>.load(address, 16).store(sponge.lanes, 8u64 * (WORDS + 2u64))
+      chain.store(sponge.lanes, 8u64 * (WORDS + 3u64))
+      for (word in 0u64 until WORDS) {
+        Vec<U64, 8>.load(nodes, 8u64 * word).store(sponge.lanes, 8u64 * (WORDS + 4u64 + word))
+      }
+      Vec<U64, 8>.splat(0x1fu64).store(sponge.lanes, 8u64 * (2u64 * WORDS + 4u64))
+      Vec<U64, 8>.splat(0x8000000000000000u64).store(sponge.lanes, 128)
+      keccakP1600x8(sponge.lanes)
+      val take = ~Vec<U64, 8>.splat(step).lt(start)
+      for (word in 0u64 until WORDS) {
+        val pos = 8u64 * word
+        blend(take, Vec<U64, 8>.load(sponge.lanes, pos), Vec<U64, 8>.load(nodes, pos)).store(nodes, pos)
+      }
+      chain = chain +% Vec<U64, 8>.splat(0x0100000000000000u64)
+    }
+  }
+}
+
+instance SlhZenShakeRecover16 = SlhZenShakeRecover(2)
+instance SlhZenShakeRecover24 = SlhZenShakeRecover(3)
+instance SlhZenShakeRecover32 = SlhZenShakeRecover(4)
