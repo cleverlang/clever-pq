@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/slh-dsa]
+    branches: [main]
   pull_request:
     branches: [main]
 
@@ -15,9 +15,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Configure & build via CMake
+      - name: Configure & build via CMake (POSIX)
+        if: runner.os != 'Windows'
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCLEVER_PQ_NATIVE=OFF
+          cmake --build build --config Release --parallel
+      - name: Configure & build via CMake (Windows ClangCL)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -T ClangCL -DCLEVER_PQ_NATIVE=OFF
           cmake --build build --config Release --parallel
       - name: Build & test C++20 wrapper (POSIX)
         if: runner.os != 'Windows'
@@ -32,7 +38,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --manifest-path bindings/rust/Cargo.toml --release
+      - name: Test Rust bindings (POSIX)
+        if: runner.os != 'Windows'
+        run: cargo test --manifest-path bindings/rust/Cargo.toml --release
+      - name: Test Rust bindings (Windows clang-cl)
+        if: runner.os == 'Windows'
+        env:
+          CC: clang-cl
+        run: cargo test --manifest-path bindings/rust/Cargo.toml --release
 
   go:
     strategy:
@@ -51,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

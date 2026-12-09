@@ -46,7 +46,7 @@ Measured against unified `dist/clever_pq.{c,wasm,llvm.wasm}` across all 12 param
 
 ## Install & Use Everywhere (Zero CleverLang Dependency)
 
-Every language binding compiles directly from the single-file C amalgamation [`dist/clever_pq.c`](dist/clever_pq.c) (plus the optional POSIX multi-threaded cached SLH-DSA Signer [`bindings/c/clever_pq_signer.c`](bindings/c/clever_pq_signer.c)) or runs the prebuilt WebAssembly module [`dist/clever_pq.llvm.wasm`](dist/clever_pq.llvm.wasm). **No CleverLang or Zig toolchain is required.**
+Every language binding compiles directly from the single-file C amalgamation [`dist/clever_pq.c`](dist/clever_pq.c) (GCC or Clang; on Windows use `clang-cl` / CMake `-T ClangCL` or MinGW-w64 for `unsigned __int128`), plus the optional POSIX multi-threaded cached SLH-DSA Signer [`bindings/c/clever_pq_signer.c`](bindings/c/clever_pq_signer.c), or runs the prebuilt WebAssembly module [`dist/clever_pq.llvm.wasm`](dist/clever_pq.llvm.wasm). **No CleverLang or Zig toolchain is required.**
 
 | Language / Platform | Install / Build | Binding |
 |---|---|---|

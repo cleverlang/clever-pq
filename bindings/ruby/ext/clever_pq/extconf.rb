@@ -22,6 +22,12 @@ end
 # Create tiny wrapper translation units in ext_dir so mkmf compiles cleanly without
 # writing .o files into repo dist/ or bindings/c/.
 File.write(File.join(ext_dir, "amalgamation_shim.c"), <<~C)
+  #ifndef _POSIX_C_SOURCE
+  #define _POSIX_C_SOURCE 200809L
+  #endif
+  #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+  #define _DARWIN_C_SOURCE
+  #endif
   #if defined(__clang__)
   #pragma clang diagnostic push
   #pragma clang diagnostic ignored "-Weverything"
