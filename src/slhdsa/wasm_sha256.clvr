@@ -1,13 +1,12 @@
 package pq
 
 // Transposed SHA-256 WOTS+ leaf kernel for targets without SHA instructions, written for
-// WebAssembly SIMD128 (`clever wasm`, the LLVM route). FIPS 205 section 11.2, n = 16.
+// both WebAssembly SIMD128 emitters. The WOTS+ leaf specialization uses n = 16.
 //
 // Every vector holds the same word of L hash computations: lane l belongs to leaf
 // (key pair) first + l. All lanes run the same chain, so nothing is ever transposed: a
 // digest stays in four vectors and the next block is built from it with shifts and ors.
-// L = 4 is one v128 per word. L = 8 is two: the compiler splits every operation into two
-// v128 operations, which interleaves two independent lane sets instruction by instruction.
+// Each call processes four leaves, with one v128 per word.
 //
 // Work that is not executed per F (the block is ADRSc[0..21] || M || 0x80 || 0.. || 816):
 //   rounds 0..3    W0..W3 (layer, tree, type, key pair) are fixed for a leaf and type.
@@ -48,24 +47,27 @@ inline fun fkWasmSmall1U(x: U32): U32 = rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)
 inline fun fkWasmWord2(tree: U64, kind: U32, keyPair: U32): U32 =
   (tree.truncU32() << 24) | ((kind & 0xff) << 16) | (keyPair >> 16)
 
-// L lanes per vector: 4 (one v128) or 8 (two interleaved v128).
-module FkWasmSha256(L: U64) {
+// START is zero for full blocks or five for an address prefix.
+module FkWasmSha256(L: U64, START: U64) {
   const NODES: U64 = 32 * L                 // one 32-byte node slot per leaf
   const SB: U64 = 8 * L                     // a transposed state: word j of lane l at L j + l
   const BB: U64 = 16 * L                    // a transposed block, same layout
   const WB: U64 = 4 * L                     // a transposed 16-byte value
 
+  // A rotation is written (x << (32 - n)) +% (x >> n): the two halves share no bit, so the
+  // sum is the rotation, and V8 selects shift-left plus shift-right-accumulate for
+  // add(shl, shr_u), one instruction fewer than for or(shl, shr_u).
   inline fun big0(x: Secret<Vec<U32, L>>): Secret<Vec<U32, L>> =
-    rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22)
+    ((x << 30) +% (x >> 2)) ^ ((x << 19) +% (x >> 13)) ^ ((x << 10) +% (x >> 22))
 
   inline fun big1(x: Secret<Vec<U32, L>>): Secret<Vec<U32, L>> =
-    rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25)
+    ((x << 26) +% (x >> 6)) ^ ((x << 21) +% (x >> 11)) ^ ((x << 7) +% (x >> 25))
 
   inline fun small0(x: Secret<Vec<U32, L>>): Secret<Vec<U32, L>> =
-    rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+    ((x << 25) +% (x >> 7)) ^ ((x << 14) +% (x >> 18)) ^ (x >> 3)
 
   inline fun small1(x: Secret<Vec<U32, L>>): Secret<Vec<U32, L>> =
-    rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)
+    ((x << 15) +% (x >> 17)) ^ ((x << 13) +% (x >> 19)) ^ (x >> 10)
 
   inline fun maj(
     a: Secret<Vec<U32, L>>, b: Secret<Vec<U32, L>>, c: Secret<Vec<U32, L>>
@@ -85,12 +87,8 @@ module FkWasmSha256(L: U64) {
     (d +% t1, (t1 +% maj(a, b, c)) +% big0(a))
   }
 
-  // The SHA-256 compression function on L lanes, state and block transposed in memory
-  // (word j of lane l at index L j + l, words in host order). No prefix, no folding: the
-  // T_len blocks and the general short tweak path share it.
-  fun compress(st: &mut Array<Secret<U32>, SB>, blk: &Array<Secret<U32>, BB>) {
-    var w: Array<Secret<Vec<U32, L>>, 16> = [Vec<U32, L>.splat(0); 16]
-    for (i in 0u64 until 16) { w[i] = Vec<U32, L>.load(blk, L * i) }
+  // W0..W4 are fixed across the F steps of a chain. The PRF type changes W2.
+  fun prefix5(st: &mut Array<Secret<U32>, SB>, blk: &Array<Secret<U32>, BB>) {
     var a = Vec<U32, L>.load(st, 0)
     var b = Vec<U32, L>.load(st, L)
     var c = Vec<U32, L>.load(st, 2 * L)
@@ -99,7 +97,35 @@ module FkWasmSha256(L: U64) {
     var f = Vec<U32, L>.load(st, 5 * L)
     var g = Vec<U32, L>.load(st, 6 * L)
     var h = Vec<U32, L>.load(st, 7 * L)
-    for (t in 0u64 until 16) {
+    for (t in 0u64 until 5u64) {
+      val (ne, na) = round(a, b, c, d, e, f, g, h, Vec<U32, L>.load(blk, L * t) +% Vec<U32, L>.splat(SLH_SHA256_K[t]))
+      h = g; g = f; f = e; e = ne; d = c; c = b; b = a; a = na
+    }
+    a.store(st, 0)
+    b.store(st, L)
+    c.store(st, 2 * L)
+    d.store(st, 3 * L)
+    e.store(st, 4 * L)
+    f.store(st, 5 * L)
+    g.store(st, 6 * L)
+    h.store(st, 7 * L)
+  }
+
+  // The SHA-256 compression function on L lanes, state and block transposed in memory
+  // (word j of lane l at L*j + l). initial is the working state after START
+  // rounds. Add the result to st, the original chaining value.
+  fun compress(st: &mut Array<Secret<U32>, SB>, blk: &Array<Secret<U32>, BB>, initial: &Array<Secret<U32>, SB>) {
+    var w: Array<Secret<Vec<U32, L>>, 16> = [Vec<U32, L>.splat(0); 16]
+    for (i in 0u64 until 16) { w[i] = Vec<U32, L>.load(blk, L * i) }
+    var a = Vec<U32, L>.load(initial, 0)
+    var b = Vec<U32, L>.load(initial, L)
+    var c = Vec<U32, L>.load(initial, 2 * L)
+    var d = Vec<U32, L>.load(initial, 3 * L)
+    var e = Vec<U32, L>.load(initial, 4 * L)
+    var f = Vec<U32, L>.load(initial, 5 * L)
+    var g = Vec<U32, L>.load(initial, 6 * L)
+    var h = Vec<U32, L>.load(initial, 7 * L)
+    for (t in START until 16) {
       val (ne, na) = round(a, b, c, d, e, f, g, h, w[t] +% Vec<U32, L>.splat(SLH_SHA256_K[t]))
       h = g; g = f; f = e; e = ne; d = c; c = b; b = a; a = na
     }
@@ -385,7 +411,8 @@ module FkWasmSha256(L: U64) {
       }
       if (phase == 2 || c == 35) {
         for (i in 0u64 until 16) { tw[i].store(blk, L * i) }
-        compress(tst, blk)
+        val initial = tst
+        compress(tst, blk, initial)
         // The next block starts with the six bytes of this chain end that did not fit.
         tw[0] = (dg[2] << 16) | (dg[3] >> 16)
         tw[1] = dg[3] << 16
@@ -398,21 +425,20 @@ module FkWasmSha256(L: U64) {
       out.storeBe64(32 * l + 24, 0u64)
     }
   }
-
-
 }
 
-// One v128 per word (4 leaves a call) and two (8 leaves a call).
-instance FkWasmSha256X1 = FkWasmSha256(4)
-instance FkWasmSha256X2 = FkWasmSha256(8)
+// Full T_len compression and an address-prefixed F/H compression.
+instance FkWasmSha256X1 = FkWasmSha256(4, 0)
+instance SlhWasmSha256After5 = FkWasmSha256(4, 5)
 
 // Four independent short tweaks, in word-major SIMD128 lanes. FORS and the
 // larger WOTS+ sets share this path. Pair tweaks here are SHA2-128 H.
 @noabort(strict)
-fun slhWasmSha256Tweak4(
+fun slhWasmSha256Chain4(
   nodes: &mut Array<Secret<U8>, 128>, selected: &mut Array<Secret<U8>, 32>,
   hash: &SlhHash, batch: &SlhBatchAddress, right: &Array<Secret<U8>, 128>,
-  pair: Bool, derive: Bool, run: U32, captureLane: U32, digit: Secret<U32>
+  pair: Bool, derive: Bool, run: U32, captureLane: U32, digit: Secret<U32>,
+  recover: Bool, starts: Secret<Vec<U32, 4>>
 ) {
   val n = hash.n
   if (n != 16u64 && n != 24u64 && n != 32u64) { return }
@@ -420,7 +446,9 @@ fun slhWasmSha256Tweak4(
   val words = n / 4u64
   val length = if (pair) { 8u64 } else { words }
   var block: Array<Secret<U32>, 64> = [0u32; 64]
-  var state: Array<Secret<U32>, 32> = [0u32; 32]
+  var mid: Array<Secret<U32>, 32> = [0u32; 32]
+  for (word in 0u64 until 8u64) { Vec<U32, 4>.splat(hash.sha256[word]).store(mid, 4u64 * word) }
+  var prefix = mid
   var ends: Array<Secret<U32>, 32> = [0u32; 32]
   var tail: Array<U32, 4> = [0u32; 4]
   for (lane in 0u64 until 4u64) {
@@ -460,9 +488,21 @@ fun slhWasmSha256Tweak4(
     }
     val padding = if (length == 8u64) { 52u64 } else { 20u64 + 4u64 * (length & 7u64) }
     (upper | Vec<U32, 4>.splat(0x8000u32)).store(block, padding)
-    for (word in 0u64 until 8u64) { Vec<U32, 4>.splat(hash.sha256[word]).store(state, 4u64 * word) }
-    FkWasmSha256X1.compress(state, block)
-    ends = state
+    if (i == 0u32 || (derive && i == 1u32)) {
+      prefix = mid
+      FkWasmSha256X1.prefix5(prefix, block)
+    }
+    var state = mid
+    SlhWasmSha256After5.compress(state, block, prefix)
+    if (recover) {
+      // step and the WOTS digits are in 0..15, so unsigned underflow means
+      // the corresponding lane has yet to reach its starting digit.
+      val keep = Vec<U32, 4>.splat(0u32) -% ((Vec<U32, 4>.splat(step) -% starts) >> 31)
+      for (j in 0u64 until 8) {
+        val pos = j * 4
+        blend(keep, Vec<U32, 4>.load(ends, pos), Vec<U32, 4>.load(state, pos)).store(ends, pos)
+      }
+    } else { ends = state }
     if (derive && captureLane < 4u32) {
       val take = slhDigitMask(digit, i)
       for (word in 0u64 until 8u64) {
@@ -477,4 +517,13 @@ fun slhWasmSha256Tweak4(
       nodes.storeBe32(32u64 * lane + 4u64 * word, ends[4u64 * word + lane])
     }
   }
+}
+
+inline fun slhWasmSha256Tweak4(
+  nodes: &mut Array<Secret<U8>, 128>, selected: &mut Array<Secret<U8>, 32>,
+  hash: &SlhHash, batch: &SlhBatchAddress, right: &Array<Secret<U8>, 128>,
+  pair: Bool, derive: Bool, run: U32, captureLane: U32, digit: Secret<U32>
+) {
+  slhWasmSha256Chain4(nodes, selected, hash, batch, right, pair, derive, run, captureLane, digit,
+    false, Vec<U32, 4>.splat(0u32))
 }
