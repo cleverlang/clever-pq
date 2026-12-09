@@ -192,22 +192,26 @@ fun slhWotsRecoverPrivate(
           slhReadNode(nodes.sub(32u64 * lane, 32), sig, off +% chain *% n, n)
         }
       }
-      for (step in 0u32 until 15u32) {
-        val previous = nodes
-        val batch = SlhBatchAddress(address, keys, chains, [step; 4])
-        if (hash.shake) {
-          slhShakeVerifyChain4(nodes, hash, batch, 1u32)
-        } else if (PQ_SLH_WASM) {
-          var selected: Array<Secret<U8>, 32> = [0u8; 32]
-          slhWasmSha256Tweak4(nodes, selected, hash, batch, SLH_EMPTY_BATCH, false, false, 1u32, 4u32, 0u32)
-        } else {
-          slhSha256Verify4(nodes, hash, batch, prefix, 1u32)
-        }
-        for (lane in 0u64 until 4u64) {
-          val take = step >= starts[lane]
-          for (word in 0u64 until 4u64) {
-            val pos = 32u64 * lane + 8u64 * word
-            nodes.storeLe64(pos, select(take, nodes.loadLe64(pos), previous.loadLe64(pos)))
+      if (PQ_SLH_WASM && !hash.shake) {
+        var selected: Array<Secret<U8>, 32> = [0u8; 32]
+        val batch = SlhBatchAddress(address, keys, chains, [0u32; 4])
+        slhWasmSha256Chain4(nodes, selected, hash, batch, SLH_EMPTY_BATCH, false, false, 15u32,
+          4u32, 0u32, true, Vec<U32, 4>.load(starts, 0))
+      } else {
+        for (step in 0u32 until 15u32) {
+          val previous = nodes
+          val batch = SlhBatchAddress(address, keys, chains, [step; 4])
+          if (hash.shake) {
+            slhShakeVerifyChain4(nodes, hash, batch, 1u32)
+          } else {
+            slhSha256Verify4(nodes, hash, batch, prefix, 1u32)
+          }
+          for (lane in 0u64 until 4u64) {
+            val take = step >= starts[lane]
+            for (word in 0u64 until 4u64) {
+              val pos = 32u64 * lane + 8u64 * word
+              nodes.storeLe64(pos, select(take, nodes.loadLe64(pos), previous.loadLe64(pos)))
+            }
           }
         }
       }
@@ -242,7 +246,11 @@ private fun slhNarrowSha2WotsLeaves8(
     for (i in 0u64 until 35u64) { digits[i] = capture.digits[i].toU32() }
   }
   if (PQ_SLH_WASM) {
-    FkWasmSha256X2.wotsLeaves(out, hash.sha256, seed, address.layer, address.tree, first, selected, digits, lane.toU64())
+    // Two calls of four leaves: one SIMD128 vector per word on both WebAssembly emitters.
+    val low = lane.toU64()
+    val high = if (lane >= 4u32 && lane < 8u32) { (lane -% 4u32).toU64() } else { 4u64 }
+    FkWasmSha256X1.wotsLeaves(out.sub(0, 128), hash.sha256, seed, address.layer, address.tree, first, selected, digits, low)
+    FkWasmSha256X1.wotsLeaves(out.sub(128, 128), hash.sha256, seed, address.layer, address.tree, first +% 4u32, selected, digits, high)
   } else {
     SlhM5Sha256X8.wotsLeaves(out, hash, seed, address.layer, address.tree, first, selected, digits, lane.toU64())
   }
