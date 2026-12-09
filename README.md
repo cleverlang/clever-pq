@@ -44,23 +44,94 @@ Measured against unified `dist/clever_pq.{c,wasm,llvm.wasm}` across all 12 param
 | ML-DSA-65 | KeyGen / Sign / Verify | **28.21 / 62.23 / 17.53** |
 | ML-DSA-87 | KeyGen / Sign / Verify | **31.74 / 74.16 / 29.17** |
 
-## Use from C
+## Install & Use Everywhere (Zero CleverLang Dependency)
 
-Copy `dist/clever_pq.c` and `dist/clever_pq.h` (single zero-dependency C translation unit, caller-owned stack/static buffers):
+Every language binding compiles directly from the single-file C amalgamation [`dist/clever_pq.c`](dist/clever_pq.c) (plus the optional POSIX multi-threaded cached SLH-DSA Signer [`bindings/c/clever_pq_signer.c`](bindings/c/clever_pq_signer.c)) or runs the prebuilt WebAssembly module [`dist/clever_pq.llvm.wasm`](dist/clever_pq.llvm.wasm). **No CleverLang or Zig toolchain is required.**
+
+| Language / Platform | Install / Build | Binding |
+|---|---|---|
+| **C (Linux, macOS, Windows, iOS, embedded)** | Copy `dist/clever_pq.{c,h}` or `make && make install` or `cmake -S . -B build` | [`dist/`](dist/) · [`bindings/c/`](bindings/c/) |
+| **C++20** | `#include "clever_pq.hpp"` + `cmake` target `clever_pq::cpp` (or `make test-cpp`) | [`bindings/cpp/`](bindings/cpp/) |
+| **Rust** | `cargo add clever-pq --git https://github.com/cleverlang/clever-pq` | [`bindings/rust/`](bindings/rust/) |
+| **Python 3.10+** | `pip install "clever-pq @ git+https://github.com/cleverlang/clever-pq#subdirectory=bindings/python"` | [`bindings/python/`](bindings/python/) |
+| **JS / TS / Node / Browser / Deno / Bun** | Zero-build WebAssembly (`dist/clever_pq.llvm.wasm` / `dist/clever_pq.wasm`) | [`bindings/node/`](bindings/node/) |
+| **Go (cgo)** | `cd bindings/go && go test ./...` | [`bindings/go/`](bindings/go/) |
+| **Zig (0.17+)** | `zig fetch --save git+https://github.com/cleverlang/clever-pq` (`zig build test` / `zig build lib`) | [`bindings/zig/`](bindings/zig/) |
+| **Swift (macOS / iOS / Linux)** | `.package(url: "https://github.com/cleverlang/clever-pq.git", branch: "main")` (`swift test -c release`) | [`bindings/swift/`](bindings/swift/) |
+| **Ruby (3.1+, GVL-free)** | `cd bindings/ruby/ext/clever_pq && ruby extconf.rb && make` | [`bindings/ruby/`](bindings/ruby/) |
+| **Java 17+ / Kotlin (JNI)** | `cd bindings/java && make test` | [`bindings/java/`](bindings/java/) |
+| **.NET 8+ / C# (P/Invoke)** | `make shared` + `dotnet run --project bindings/dotnet/tests/CleverPq.Tests` | [`bindings/dotnet/`](bindings/dotnet/) |
+
+### Quick Start Examples
+
+**C** — drop `dist/clever_pq.c` and `dist/clever_pq.h` into any project (or link `-lclever_pq` via `make install` / `pkg-config clever-pq` / CMake `clever_pq::clever_pq`):
 
 ```c
 #include "clever_pq.h"
+#include "clever_pq_signer.h"
 
+/* FIPS 203 ML-KEM-768 */
 uint8_t ek[1184], dk[2400], ct[1088], ss1[32], ss2[32], d[32], z[32], m[32];
-/* Fill d, z, m from your OS CSPRNG (e.g. arc4random_buf). */
+/* Fill d, z, m from your OS CSPRNG (e.g. arc4random_buf / getrandom). */
 pq_mlkem768_keygen_internal(ek, dk, d, z);
 pq_mlkem768_encaps_internal(ct, ss1, ek, m);
 pq_mlkem768_decaps(ss2, dk, ct); /* ss1 == ss2 */
 
+/* FIPS 204 ML-DSA-65 */
 uint8_t pk[1952], sk[4032], sig[3309], seed[32], rnd[32];
 pq_mldsa65_keygen_internal(pk, sk, seed);
 pq_mldsa65_sign(sig, sk, msg, msg_len, ctx, ctx_len, rnd);
 bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
+
+/* FIPS 205 SLH-DSA-SHA2-128f (fault-hardened) */
+uint8_t spk[32], ssk[64], ssig[17088], s1[16], s2[16], s3[16], opt[16];
+pq_slhdsa_sha2_128f_keygen_internal(spk, ssk, s1, s2, s3);
+pq_slhdsa_sha2_128f_sign_hardened(ssig, ssk, msg, msg_len, ctx, ctx_len, opt, true);
+bool sok = pq_slhdsa_sha2_128f_verify(spk, msg, msg_len, ctx, ctx_len, ssig);
+```
+
+**Rust**
+```rust
+use clever_pq::slh_dsa::SlhDsaParam;
+use clever_pq::Randomness;
+let p = SlhDsaParam::Sha2_128f;
+let (pk, sk) = p.keygen()?;
+let sig = p.sign_hardened(&sk, b"hello", b"ctx", Randomness::Os)?;
+assert!(p.verify(&pk, b"hello", b"ctx", &sig));
+```
+
+**Python**
+```python
+import clever_pq
+p = clever_pq.SLH_DSA_SHA2_128F
+pk, sk = p.keygen()
+sig = p.sign_hardened(sk, b"hello", b"ctx")
+assert p.verify(pk, b"hello", sig, b"ctx")
+```
+
+**TypeScript / JavaScript (Node, Browser, Deno, Bun — WebAssembly)**
+```ts
+import { load } from "clever-pq";
+const pq = await load();
+const slh = pq.slhDsa("SLH-DSA-SHA2-128f");
+const { publicKey, secretKey } = slh.keygen();
+const sig = slh.signHardened(secretKey, msg, { context });
+const ok = slh.verify(publicKey, msg, sig, { context });
+```
+
+**Swift (SwiftPM — zero setup, compiles C directly)**
+```swift
+import CleverPQ
+let kp = try SLHDSAParameterSet.sha2_128f.generateKeyPair()
+let signer = try SLHDSASigner(parameterSet: .sha2_128f, secretKey: kp.secretKey, threads: 4, cachedLayers: 1)
+let sig = try signer.sign(message: Array("hello".utf8))
+```
+
+**Zig (0.17+)**
+```zig
+const pq = @import("clever_pq");
+const kp = pq.SlhDsaSha2_128f.keygenInternal(&sk_seed, &sk_prf, &pk_seed);
+const sig = try pq.SlhDsaSha2_128f.sign(&kp.sk, "hello", "ctx", &opt_rand);
 ```
 
 ## Layout
@@ -72,7 +143,8 @@ bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
 | `src/mldsa/mldsa_arith.clvr`, `src/mldsa/mldsa.clvr` | FIPS 204 ML-DSA-44, ML-DSA-65 & ML-DSA-87 + NEON `SQRDMULH` NTT/INTT + vectorized Decompose/MakeHint/Norm |
 | `src/slhdsa/` | FIPS 205 SLH-DSA (all 12 parameter sets): 3-profile ARM64/Zen 5 AVX-512/Wasm SIMD128 kernels, hardened signing, parallel job exports, 41 BV laws |
 | `src/api.clvr` | 140 `@noabort(strict)` C & Wasm ABI exports |
-| `bindings/` | Zero-Clever-dependency C11/pthread cached parallel Signer (`bindings/c/`) + Rust, Python, Go, and Node/TS/Deno/Bun bindings |
+| `bindings/` | Zero-Clever-dependency bindings for C (`bindings/c/`), C++20 (`bindings/cpp/`), Rust, Python, Go, Node/TS/Wasm, Zig, Swift, Ruby, Java/Kotlin, and .NET/C# |
+| `Makefile`, `CMakeLists.txt`, `build.zig`, `Package.swift` | Native build & package manifests (static/shared libs, pkg-config, CMake, Zig, SwiftPM) |
 | `proofs/` | Standalone Lean 4 (`v4.34.0`) verification suite: 542 hand-written theorems (`PqProofs/Audit.lean`) |
 | `dist/` | Drop-in `clever_pq.c`, `clever_pq.h`, `clever_pq.wasm`, `clever_pq.llvm.wasm` (`tools/dist.sh`) |
 | `tests/` | Verification gate (`tests/run.sh`), 640 official NIST ACVP vectors (`tests/vectors/`), ASan/UBSan fuzzer (`tests/c/fuzz_diff.c`), Wasm tests |
