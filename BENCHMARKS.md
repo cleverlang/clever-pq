@@ -6,58 +6,46 @@ Single-threaded and multi-threaded latency benchmarks of **clever-pq** (NIST FIP
 
 All SLH-DSA benchmarks compare unified `dist/clever_pq.{c,wasm,llvm.wasm}` against `fastslhdsa 0.1.0` (`12003f01c43f`), **hardened vs hardened** (pure mode, empty context, deterministic, 64-byte messages, 5 paired alternating rounds with byte-for-byte pre-verification before timing). Ratios above `1.00×` favor Clever (`fastslhdsa / Clever`; Sign compares against `fastslhdsa`'s prevalidated 1-thread 0-cache-layer signer, with one-shot noted separately).
 
-### SLH-DSA Summary Scorecard (all 12 parameter sets, 36 operations/target)
+### SLH-DSA Summary Scorecard (all 12 parameter sets, 36 operations/target — Wave 4 unified `dist/`)
 
 | Target | Raw Log | Wins / Ties / Losses | Speedup Range | Geomean |
 |---|---|---:|---:|---:|
-| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | [slhdsa-m5-final-5r.txt](bench/results/slhdsa-m5-final-5r.txt) | **36 / 0 / 0** | **1.13× – 1.39×** (**1.46×** 1-shot) | **1.256×** |
-| **WebAssembly LLVM SIMD128 (`866 KB`, Node `--no-maglev`)** | [slhdsa-wasm-final-5r.txt](bench/results/slhdsa-wasm-final-5r.txt) | **36 / 0 / 0** | **1.01× – 2.67×** | **1.566×** |
-| **WebAssembly Direct Verified Emitter (`--direct`)** | [slhdsa-wasm-final-5r.txt](bench/results/slhdsa-wasm-final-5r.txt) | **19 / 2 / 15** | **0.93× – 2.85×** | **1.501×** |
-| **AMD EPYC 9B45 Zen 5 (`clevergcp`, CPU 2, `-O3 -march=native`)** | [slhdsa-zen5-final-5r.txt](bench/results/slhdsa-zen5-final-5r.txt) | **11 / 0 / 25** | **0.89× – 1.14×** | **0.987×** |
+| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | [slhdsa-m5-w4-5r.txt](bench/results/slhdsa-m5-w4-5r.txt) | **36 / 0 / 0** | **1.14× – 1.64×** (**1.53×** 1-shot Sign) | **1.334×** |
+| **Apple M5 Max Multi-Thread Signer (144 configs)** | [slhdsa-m5-parallel-w4.txt](bench/results/slhdsa-m5-parallel-w4.txt) | **139 W / 5 P / 0 L** | `143/144` faster medians; `128f` 16T **0.285 ms (1.14×)** | — |
+| **WebAssembly Direct Verified Emitter (`--direct`, 0 LLVM)** | [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt) | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
+| **WebAssembly LLVM SIMD128 (`907 KB`, Node `--no-maglev`)** | [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt) | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
+| **AMD EPYC 9B45 Zen 5 (`clevergcp`, CPU 2, `-O3 -march=native`)** | [slhdsa-zen5-w4-5r.txt](bench/results/slhdsa-zen5-w4-5r.txt) | **15–16 / 0 / 20–21** | **0.91× – 1.14×** (standard / reversed-link) | **1.008–1.023×** |
 
-### Apple M5 Max Single-Thread (`-O3 -mcpu=native`, 5 paired rounds)
-
-| Parameter Set | KeyGen (Clever vs fast) | Sign hardened (Clever vs fast signer) | Verify (Clever vs fast) |
-|---|---:|---:|---:|
-| **SHA2-128s** | **4.06 vs 4.83 ms (1.19×)** | **57.90 vs 68.78 ms (1.19×)** | **34.9 vs 41.4 µs (1.19×)** |
-| **SHA2-128f** | **63.8 vs 75.9 µs (1.19×)** | **3.13 vs 3.73 ms (1.19×)** | **97.2 vs 118.5 µs (1.22×)** |
-| **SHA2-192s** | **6.20 vs 6.99 ms (1.13×)** | **120.9 vs 151.0 ms (1.25×)** | **64.6 vs 84.8 µs (1.31×)** |
-| **SHA2-192f** | **97.4 vs 109.9 µs (1.13×)** | **5.73 vs 6.95 ms (1.21×)** | **163.9 vs 202.7 µs (1.24×)** |
-| **SHA2-256s** | **4.11 vs 5.05 ms (1.23×)** | **113.8 vs 153.6 ms (1.35×)** | **93.2 vs 115.9 µs (1.24×)** |
-| **SHA2-256f** | **256.4 vs 295.5 µs (1.15×)** | **11.39 vs 14.01 ms (1.23×)** | **174.9 vs 216.2 µs (1.24×)** |
-| **SHAKE-128s** | **15.18 vs 21.13 ms (1.39×)** | **221.7 vs 302.8 ms (1.37×)** | **140.0 vs 189.0 µs (1.35×)** |
-| **SHAKE-128f** | **272.0 vs 334.7 µs (1.23×)** | **13.38 vs 16.48 ms (1.23×)** | **403.2 vs 552.0 µs (1.37×)** |
-| **SHAKE-192s** | **22.96 vs 29.92 ms (1.30×)** | **409.7 vs 519.4 ms (1.27×)** | **203.6 vs 269.5 µs (1.32×)** |
-| **SHAKE-192f** | **398.6 vs 469.0 µs (1.18×)** | **21.71 vs 25.68 ms (1.18×)** | **586.9 vs 784.1 µs (1.34×)** |
-| **SHAKE-256s** | **15.26 vs 19.78 ms (1.30×)** | **373.2 vs 479.1 ms (1.28×)** | **305.9 vs 414.5 µs (1.35×)** |
-| **SHAKE-256f** | **969.7 vs 1279.5 µs (1.32×)** | **40.18 vs 52.23 ms (1.30×)** | **608.3 vs 818.3 µs (1.35×)** |
-
-### AMD EPYC 9B45 Zen 5 (`clevergcp`, Clang 23.1.5 `-O3 -march=native`, CPU 2, 5 paired rounds)
+### Apple M5 Max Single-Thread (`-O3 -mcpu=native`, 5 paired rounds, Wave 4)
 
 | Parameter Set | KeyGen (Clever vs fast) | Sign hardened (Clever vs fast signer) | Verify (Clever vs fast) |
 |---|---:|---:|---:|
-| **SHA2-128s** | **1.97 vs 2.05 ms (1.04×)** | 31.41 vs 29.77 ms (0.95×; 1.00× 1-shot) | 30.5 vs 28.8 µs (0.95×) |
-| **SHA2-128f** | **35.3 vs 37.1 µs (1.05×)** | 2.18 vs 1.94 ms (0.89×) | 84.5 vs 79.0 µs (0.94×) |
-| **SHA2-192s** | 3.27 vs 3.25 ms (0.99×) | 75.78 vs 67.89 ms (0.90×) | 71.9 vs 67.0 µs (0.93×) |
-| **SHA2-192f** | **54.4 vs 59.5 µs (1.09×)** | 4.00 vs 3.64 ms (0.91×) | 165.5 vs 149.5 µs (0.90×) |
-| **SHA2-256s** | **2.03 vs 2.18 ms (1.07×)** | 74.25 vs 72.34 ms (0.98×; 0.99× 1-shot) | 98.3 vs 91.6 µs (0.93×) |
-| **SHA2-256f** | **130.9 vs 145.2 µs (1.11×)** | 7.63 vs 6.98 ms (0.92×) | 179.4 vs 164.8 µs (0.92×) |
-| **SHAKE-128s** | 7.29 vs 7.24 ms (0.99×) | 104.6 vs 103.2 ms (0.99×; **1.05×** 1-shot) | **80.1 vs 88.7 µs (1.11×)** |
-| **SHAKE-128f** | 115.5 vs 113.5 µs (0.98×) | 6.06 vs 5.68 ms (0.94×) | **209.7 vs 239.2 µs (1.14×)** |
-| **SHAKE-192s** | 10.66 vs 10.58 ms (0.99×) | 185.8 vs 180.0 ms (0.97×; **1.02×** 1-shot) | **114.9 vs 121.8 µs (1.06×)** |
-| **SHAKE-192f** | 168.1 vs 165.9 µs (0.99×) | 9.67 vs 9.05 ms (0.94×) | **306.9 vs 332.8 µs (1.08×)** |
-| **SHAKE-256s** | 7.01 vs 6.79 ms (0.97×) | 166.5 vs 156.8 ms (0.94×) | **166.8 vs 177.6 µs (1.06×)** |
-| **SHAKE-256f** | 439.9 vs 425.4 µs (0.97×) | 18.60 vs 17.37 ms (0.93×) | **324.8 vs 350.3 µs (1.08×)** |
+| **SHA2-128s** | **3.89 vs 4.63 ms (1.19×)** | **55.21 vs 65.37 ms (1.19×)** | **33.3 vs 39.6 µs (1.19×)** |
+| **SHA2-128f** | **61.2 vs 72.3 µs (1.19×)** | **3.01 vs 3.56 ms (1.18×)** | **92.9 vs 114.1 µs (1.23×)** |
+| **SHA2-192s** | **5.84 vs 6.69 ms (1.14×)** | **114.6 vs 145.8 ms (1.27×)** | **60.7 vs 81.2 µs (1.34×)** |
+| **SHA2-192f** | **91.4 vs 105.6 µs (1.15×)** | **5.40 vs 6.69 ms (1.24×)** | **153.8 vs 194.0 µs (1.26×)** |
+| **SHA2-256s** | **3.87 vs 4.81 ms (1.24×)** | **108.5 vs 148.2 ms (1.36×)** | **87.7 vs 112.2 µs (1.28×)** |
+| **SHA2-256f** | **243.5 vs 284.4 µs (1.16×)** | **10.78 vs 13.43 ms (1.25×)** | **164.7 vs 208.9 µs (1.27×)** |
+| **SHAKE-128s** | **14.60 vs 21.22 ms (1.45×)** | **212.7 vs 302.4 ms (1.43×)** | **119.4 vs 190.8 µs (1.60×)** |
+| **SHAKE-128f** | **243.1 vs 335.8 µs (1.38×)** | **12.01 vs 16.57 ms (1.38×)** | **337.3 vs 552.9 µs (1.64×)** |
+| **SHAKE-192s** | **21.52 vs 29.76 ms (1.40×)** | **380.5 vs 520.3 ms (1.37×)** | **173.4 vs 269.0 µs (1.55×)** |
+| **SHAKE-192f** | **361.1 vs 470.4 µs (1.31×)** | **19.30 vs 25.66 ms (1.33×)** | **497.4 vs 787.7 µs (1.58×)** |
+| **SHAKE-256s** | **14.19 vs 19.95 ms (1.41×)** | **343.3 vs 476.2 ms (1.39×)** | **259.0 vs 407.9 µs (1.57×)** |
+| **SHAKE-256f** | **910.9 vs 1263.1 µs (1.39×)** | **37.53 vs 51.56 ms (1.37×)** | **514.8 vs 818.2 µs (1.59×)** |
 
-### SLH-DSA WebAssembly (Node v24.14.1 `--no-maglev`, 5 paired rounds)
+### AMD EPYC 9B45 Zen 5 (`clevergcp`, Clang 23.1.5 `-O3 -march=native`, CPU 2, 5 paired rounds, Wave 4)
 
-Raw log: [slhdsa-wasm-final-5r.txt](bench/results/slhdsa-wasm-final-5r.txt). Highlights:
-- **LLVM SIMD128 (`dist/clever_pq.llvm.wasm`, 866 KB total for ML-KEM + ML-DSA + SLH-DSA):** **36–0 sweep** (`SHA2` **1.97× – 2.67×**, `SHAKE` **1.01× – 1.10×**, `1.566×` geomean).
-- **Direct verified emitter (`dist/clever_pq.wasm`):** **1.76× – 2.85× faster** across all 18 SHA-2 operations (`SHA2-192s KeyGen` **2.85×**, `SHA2-256f KeyGen` **2.84×**, `SHA2-128f Verify` **2.55×**) and `0.93× – 1.03×` on SHAKE (`1.501×` geomean).
+Raw log (both standard and reversed link-order controls): [slhdsa-zen5-w4-5r.txt](bench/results/slhdsa-zen5-w4-5r.txt). Highlights: **15–16/36 wins**, **`1.008×` (reversed-link control) / `1.023×` (standard) geomean** — beating `fastslhdsa` on **5/6 SHA-2 KeyGens (`1.04–1.10×`)**, **all 3 SHA-2 `f` Signs (`1.01–1.03×`, even with constant-time 15-step self-verify!)**, **`SHA2-192s Verify` (`1.00×`)**, **`SHAKE-128f Sign` (`1.00×`)**, and **all 6 SHAKE Verifies (`1.06–1.14×`)**.
 
-### SLH-DSA Multi-Thread Cached Signer (`bindings/c/clever_pq_signer.c`, Apple M5 Max)
+### SLH-DSA WebAssembly (Node v24.14.1 `--no-maglev`, 5 paired rounds, Wave 4)
 
-Raw Wave 3 log: [slhdsa-m5-parallel-r3.txt](bench/results/slhdsa-m5-parallel-r3.txt). Split primary/twin tree jobs + parallel staged-signature verification cut `sha2_128f` (`T=16, L=2`) to **0.462 ms** and achieved **7.13 vs 8.53 ms (1.212×)** on `sha2_128s` (`T=16, L=2`), **1.32 vs 1.44 ms (1.066×)** on `sha2_256f` (`T=16, L=1`), and **1.09 vs 1.11 ms (1.033×)** on `sha2_192f` (`T=8, L=1`).
+Raw log: [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt).
+- **Direct verified emitter (`dist/clever_pq.wasm`, 0 LLVM!):** **36–0 sweep** (`SHA2` **2.38× – 3.45×**, `SHAKE` **1.54× – 1.75×**, **`2.191×` geomean** — faster than LLVM on all 36 cells!).
+- **LLVM SIMD128 (`dist/clever_pq.llvm.wasm`, 907 KB total for ML-KEM + ML-DSA + SLH-DSA):** **36–0 sweep** (`SHA2` **2.06× – 2.54×**, `SHAKE` **1.54× – 1.71×**, **`1.947×` geomean**).
+
+### SLH-DSA Multi-Thread Cached Signer (`bindings/c/clever_pq_signer.c`, Apple M5 Max, Wave 4)
+
+Raw 144-config before→after log: [slhdsa-m5-parallel-w4.txt](bench/results/slhdsa-m5-parallel-w4.txt). Single dependency-driven pool epoch per signature + 4-leaf `f` tiles + startup Super/P-core SHAKE selection achieved **139 strict 95% CI wins, 5 parity, 0 losses across all 144 configs (`143/144` faster paired medians)**: `sha2_128f` 16T L=2 **0.285 vs 0.322 ms (1.139×)**, `sha2_192f` 16T L=2 **0.487 vs 0.527 ms (1.088×)**, `sha2_128s` 16T L=2 **3.08 vs 3.61 ms (1.180×)**, `shake_256s` 16T L=2 **29.27 vs 40.66 ms (1.395×)** (all 8 sanitizer combos & 3,120 ACVP assertions passed).
 
 ---
 

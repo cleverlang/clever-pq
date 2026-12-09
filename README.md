@@ -9,7 +9,7 @@ Formally verified, compiler-enforced constant-time **NIST Post-Quantum Cryptogra
 
 ## Guarantees
 
-- **100% `@noabort(strict)`, 0 `unsafe`, 0 trap sites.** All 137 exported functions are proven `@noabort(strict)` (`tests/noabort.expect`) under `CLEVER_TV=strict`: no bounds, overflow, shift, division, or unwrap trap, no recursion, and zero heap allocation. `tools/sites.py` reports **0 trap sites** on both C and Wasm targets; `dist/clever_pq.c` contains **0 `__builtin_trap`** instructions; `tools/wasm_traps.py` confirms **0 reachable trap checks** in both `dist/clever_pq.wasm` (verified direct emitter) and `dist/clever_pq.llvm.wasm` (LLVM SIMD128).
+- **100% `@noabort(strict)`, 0 `unsafe`, 0 trap sites.** All 140 exported functions are proven `@noabort(strict)` (`tests/noabort.expect`) under `CLEVER_TV=strict`: no bounds, overflow, shift, division, or unwrap trap, no recursion, and zero heap allocation. `tools/sites.py` reports **0 trap sites** on both C and Wasm targets; `dist/clever_pq.c` contains **0 `__builtin_trap`** instructions; `tools/wasm_traps.py` confirms **0 reachable trap checks** in both `dist/clever_pq.wasm` (verified direct emitter) and `dist/clever_pq.llvm.wasm` (LLVM SIMD128).
 - **Compiler-enforced `Secret<..>` constant-time types.** Every secret seed, key, noise polynomial, masking vector, intermediate commitment, decrypted message, and re-encrypted ciphertext is typed `Secret<..>`. `clever secrets` enforces no secret-dependent branch, address, index, division, or trap. The release gate pins every `declassify` site in `tests/declassify.expect`, including the SLH-DSA signing and verification release points.
 - **Formal Lean 4 + Clever kernel proofs (0 `sorry`, 0 custom axioms).**
   - **542 standalone Lean 4 (`v4.34.0`) hand-written kernel theorems** (2,648 audited declarations across 11 modules) in `proofs/`, verified by module-level `PqProofs/Audit.lean` (`Lean.collectAxioms`, checking public and private declarations alike) with 0 `sorry`, 0 `axiom`, 0 `admit`, 0 `native_decide`:
@@ -26,10 +26,11 @@ Measured against unified `dist/clever_pq.{c,wasm,llvm.wasm}` across all 12 param
 
 | Target | Wins / Ties / Losses | Speedup Range | Geomean |
 |---|---:|---:|---:|
-| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | **36 / 0 / 0** | **1.13× – 1.39×** (up to **1.46×** one-shot) | **1.256×** |
-| **WebAssembly LLVM SIMD128 (`866 KB`, Node `--no-maglev`)** | **36 / 0 / 0** | **1.01× – 2.67×** | **1.566×** |
-| **WebAssembly Direct Verified Emitter (`--direct`)** | **19 / 2 / 15** | **0.93× – 2.85×** | **1.501×** |
-| **AMD EPYC 9B45 Zen 5 (`clevergcp`, `-O3 -march=native`)** | **11 / 0 / 25** | **0.89× – 1.14×** (5/6 SHA2 KG & 6/6 SHAKE Ver win) | **0.987×** |
+| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | **36 / 0 / 0** | **1.14× – 1.64×** (up to **1.53×** 1-shot Sign) | **1.334×** |
+| **Apple M5 Max Multi-Thread Signer (144 configs, T=1..16, L=0..2)** | **139 W / 5 P / 0 L** | `128f` 16T **0.285 ms (1.14×)**, `128s` 16T **3.08 ms (1.18×)**, `shake_256s` 16T **1.40×** | — |
+| **WebAssembly Direct Verified Emitter (`--direct`, 0 LLVM)** | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
+| **WebAssembly LLVM SIMD128 (`907 KB`, Node `--no-maglev`)** | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
+| **AMD EPYC 9B45 Zen 5 (`clevergcp`, `-O3 -march=native`)** | **15–16 / 0 / 20–21** | **0.91× – 1.14×** (all 3 SHA2 `f` Signs, 5/6 SHA2 KG, 6/6 SHAKE Ver win) | **1.008–1.023×** |
 
 ## Apple M5 Max baseline (`2c87cbe`, `-O3 -mcpu=native`, 11 paired rounds)
 
@@ -70,7 +71,7 @@ bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
 | `src/mlkem/mlkem_arith.clvr`, `src/mlkem/mlkem.clvr` | FIPS 203 ML-KEM-768 & ML-KEM-1024 + NEON `SQRDMULH` NTT/INTT/BaseMul |
 | `src/mldsa/mldsa_arith.clvr`, `src/mldsa/mldsa.clvr` | FIPS 204 ML-DSA-44, ML-DSA-65 & ML-DSA-87 + NEON `SQRDMULH` NTT/INTT + vectorized Decompose/MakeHint/Norm |
 | `src/slhdsa/` | FIPS 205 SLH-DSA (all 12 parameter sets): 3-profile ARM64/Zen 5 AVX-512/Wasm SIMD128 kernels, hardened signing, parallel job exports, 41 BV laws |
-| `src/api.clvr` | 137 `@noabort(strict)` C & Wasm ABI exports |
+| `src/api.clvr` | 140 `@noabort(strict)` C & Wasm ABI exports |
 | `bindings/` | Zero-Clever-dependency C11/pthread cached parallel Signer (`bindings/c/`) + Rust, Python, Go, and Node/TS/Deno/Bun bindings |
 | `proofs/` | Standalone Lean 4 (`v4.34.0`) verification suite: 542 hand-written theorems (`PqProofs/Audit.lean`) |
 | `dist/` | Drop-in `clever_pq.c`, `clever_pq.h`, `clever_pq.wasm`, `clever_pq.llvm.wasm` (`tools/dist.sh`) |

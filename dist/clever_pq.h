@@ -971,6 +971,27 @@ bool slhdsa_verify_slot(uint8_t set, uint32_t slot, const uint8_t *sk, uint64_t 
  */
 bool slhdsa_release(uint8_t set, const uint8_t *diffs, uint64_t diffs_len, const uint8_t *stage, uint64_t stage_len, uint8_t *sig, uint64_t sig_len);
 
+/* export slhdsa_packed_tree
+ * host obligations:
+ *   pointers: valid for the parameter's type, and the memory behind a `&mut` or result pointer overlaps no other argument
+ *   a trap ends the process (__builtin_trap); `&mut` memory is then unspecified
+ */
+bool slhdsa_packed_tree(uint8_t set, bool fors, uint32_t height, uint32_t index, uint32_t part, bool twin, bool prefer_x4, const uint8_t *sk, uint64_t sk_len, const uint8_t *plan, uint64_t plan_len, uint8_t *root, uint64_t root_len, uint8_t *path, uint64_t path_len);
+
+/* export slhdsa_reduce_slot
+ * host obligations:
+ *   pointers: valid for the parameter's type, and the memory behind a `&mut` or result pointer overlaps no other argument
+ *   a trap ends the process (__builtin_trap); `&mut` memory is then unspecified
+ */
+bool slhdsa_reduce_slot(uint8_t set, uint32_t slot, uint32_t height, const uint8_t *sk, uint64_t sk_len, const uint8_t *plan, uint64_t plan_len, const uint8_t *rows, uint64_t rows_len, const uint8_t *cache, uint64_t cache_len, uint8_t *root, uint64_t root_len, uint8_t *stage, uint64_t stage_len);
+
+/* export slhdsa_reduce_fors_tree
+ * host obligations:
+ *   pointers: valid for the parameter's type, and the memory behind a `&mut` or result pointer overlaps no other argument
+ *   a trap ends the process (__builtin_trap); `&mut` memory is then unspecified
+ */
+bool slhdsa_reduce_fors_tree(uint8_t set, uint32_t tree, const uint8_t *sk, uint64_t sk_len, const uint8_t *plan, uint64_t plan_len, const uint8_t *rows, uint64_t rows_len, uint8_t *pair, uint64_t pair_len, uint8_t *path, uint64_t path_len);
+
 #ifdef __cplusplus
 }
 #endif

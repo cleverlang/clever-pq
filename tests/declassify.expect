@@ -4,6 +4,7 @@ jobs.clvr slhReduceJobs 1
 jobs.clvr slhJobCheckedDigest 1
 jobs.clvr slhReleaseStage 1
 jobs.clvr slhJobRelease 1
+jobs.clvr slhReduceSlot 1
 laws.clvr law slh_sha512_funnel_24 6
 laws.clvr law slh_sha512_funnel_32 8
 laws.clvr law slh_wots_nibbles 2
@@ -40,3 +41,4 @@ slhdsa.clvr slhSignMessage 4
 slhdsa.clvr slhSign 1
 trees.clvr slhWriteNode 1
 trees.clvr slhWotsFromSig 1
+zen5_verify.clvr verify 1

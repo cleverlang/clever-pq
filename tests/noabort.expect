@@ -135,3 +135,6 @@ noabort slhdsa_xmss_tree_job: noabort: proven
 noabort slhdsa_verify_prepare: noabort: proven
 noabort slhdsa_verify_slot: noabort: proven
 noabort slhdsa_release: noabort: proven
+noabort slhdsa_packed_tree: noabort: proven
+noabort slhdsa_reduce_slot: noabort: proven
+noabort slhdsa_reduce_fors_tree: noabort: proven

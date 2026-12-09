@@ -247,9 +247,9 @@ private fun slhJobWotsSign(
       else { slhSha256Verify4(nodes, hash, next, fp, 1u32) }
       for (lane in 0u64 until 4u64) {
         val take = targets[lane] == step +% 1u32
-        for (half in 0u64 until 2u64) {
-          val off = 32u64 * lane + 16u64 * half
-          select(take, Vec<U8, 16>.load(nodes, off), Vec<U8, 16>.load(selected, off)).store(selected, off)
+        for (word in 0u64 until 4u64) {
+          val off = 32u64 * lane + 8u64 * word
+          selected.storeLe64(off, select(take, nodes.loadLe64(off), selected.loadLe64(off)))
         }
       }
     }
@@ -337,8 +337,7 @@ fun slhXmssTreeJob(
 
 // Four-leaf XMSS tiles keep the vector leaf kernel intact. Larger SHAKE
 // tiles can also use only x4 groups on a worker that prefers that kernel.
-instance SlhJobSha256X4 = SlhM5Sha256(4)
-instance SlhJobShakeN32 = FkShake(32)
+instance SlhJobSha256X4 = SlhM5Sha256(4, 16)
 
 private fun slhJobXmssTile(
   out: &mut Array<Secret<U8>, 32>, auth: &mut Slice<Secret<U8>>, selected: Bool,
@@ -357,7 +356,7 @@ private fun slhJobXmssTile(
     if (group < 8u64) {
       var discard: Array<Secret<U8>, 2144> = [0u8; 2144]
       val digits: Array<Secret<U32>, 67> = [0u32; 67]
-      SlhJobShakeN32.wotsLeaves3(nodes.sub(96u64 * group, 96), hash.seed, seed,
+      FkShakeN32.wotsLeaves3(nodes.sub(96u64 * group, 96), hash.seed, seed,
         address.layer, address.tree, first +% 3u32 *% group.truncU32(), discard, digits, 3u64)
     }
   }
@@ -367,7 +366,7 @@ private fun slhJobXmssTile(
       if (PQ_SLH_M5 && !hash.shake && hash.n == 16u64) {
         var discard: Array<Secret<U8>, 560> = [0u8; 560]
         val digits: Array<Secret<U32>, 35> = [0u32; 35]
-        SlhJobSha256X4.wotsLeaves(nodes.sub(128u64 * group, 128), hash.sha256, seed,
+        SlhJobSha256X4.wotsLeaves(nodes.sub(128u64 * group, 128), hash, seed,
           address.layer, address.tree, start, discard, digits, 4u64)
       } else {
         slhWotsLeaves4(nodes.sub(128u64 * group, 128), hash, seed, address, start,
