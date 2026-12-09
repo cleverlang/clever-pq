@@ -30,7 +30,7 @@ Measured against unified `dist/clever_pq.{c,wasm,llvm.wasm}` across all 12 param
 | **Apple M5 Max Multi-Thread Signer (144 configs, T=1..16, L=0..2)** | **139 W / 5 P / 0 L** | `128f` 16T **0.285 ms (1.14×)**, `128s` 16T **3.08 ms (1.18×)**, `shake_256s` 16T **1.40×** | — |
 | **WebAssembly Direct Verified Emitter (`--direct`, 0 LLVM)** | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
 | **WebAssembly LLVM SIMD128 (`907 KB`, Node `--no-maglev`)** | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
-| **AMD EPYC 9B45 Zen 5 (`clevergcp`, `-O3 -march=native`)** | **36 / 0 / 0** (rev) · **35 / 1 / 0** (std) | **1.00× – 1.19×** (rev, 36/36 faster medians; up to **1.18×** 1-shot Sign) | **1.070×** (rev) / **1.087×** (std) |
+| **AMD EPYC 9B45 Zen 5 (`clevergcp`, `-O3 -march=native`)** | **36 / 0 / 0** (rev) · **36 / 0 / 0** (std) | **1.02× – 1.19×** (rev, 36/36 wins on both link orders; up to **1.18×** 1-shot Sign) | **1.093×** (rev) / **1.092×** (std) |
 
 ## Apple M5 Max baseline (`2c87cbe`, `-O3 -mcpu=native`, 11 paired rounds)
 

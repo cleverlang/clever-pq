@@ -396,7 +396,20 @@ fun zVerifyXmssRoot(node: &mut Array<Secret<U8>, 32>, auth: &Slice<Secret<U8>>, 
 module SlhZenSha2Refill(N: U64) {
   const COUNT: U64 = 2 * N + 3
   const WORDS: U64 = N / 4
+  const TILE: U64 = 16 * WORDS
+  const SZ: U64 = 32 * WORDS
   const SIG: U64 = COUNT * N
+
+  @noabort(strict)
+  inline fun step32(
+    dst: &mut Array<Secret<U32>, 256>, src: &Array<Secret<U32>, 256>,
+    mid: &Array<Secret<U32>, 8>, p: &Array<Secret<U32>, 416>,
+    tail: &Array<U32, 32>, blk: &mut Array<Secret<U32>, 512>
+  ) {
+    if (N == 16u64) { z256_step32_n16(dst.sub(0, 128), src.sub(0, 128), mid, p, tail, blk) }
+    else if (N == 24u64) { z256_step32_n24(dst.sub(0, 192), src.sub(0, 192), mid, p, tail, blk) }
+    else { z256_step32_n32(dst, src, mid, p, tail, blk) }
+  }
 
   @noabort(strict)
   fun run(
@@ -404,65 +417,152 @@ module SlhZenSha2Refill(N: U64) {
     a: &SlhAddress, starts: &Array<U32, 67>, jobs: &Array<U32, 67>, total: U32
   ) {
     var cursor = 0u32
-    var steps: Array<U32, 16> = [15u32; 16]
-    var chains: Array<U32, 16> = [0u32; 16]
-    var nodes: Array<Secret<U32>, 128> = [0u32; 128]
+    var steps: Array<U32, 32> = [15u32; 32]
+    var chains: Array<U32, 32> = [0u32; 32]
+    var nodes = Z256Out32([0u32; 256])
+    var nxt = Z256Out32([0u32; 256])
+    var t32 = Z256Tail32([0u32; 32])
+    var blk = Z256Blk32([0u32; 512])
     var head: Array<U32, 80> = [0u32; 80]
-    var p: Array<Secret<U32>, 208> = [0u32; 208]
+    var p: Array<Secret<U32>, 416> = [0u32; 416]
     var a32: Array<U8, 32> = [0u8; 32]
     slhAddressBytes(a32, a, true)
     for (word in 0u64 until 4u64) { Vec<U32, 16>.splat(a32.loadBe32(4u64 * word)).store(head, 16u64 * word) }
-    z256_prefix16(p, mid, head)
+    z256_prefix16(p.sub(0, 208), mid, head)
+    p.sub(208, 208).copyFrom(p.sub(0, 208))
     val a4 = Vec<U32, 16>.load(p, 0)
     val e4 = Vec<U32, 16>.load(p, 64)
     val shaHead: Array<U32, 4> = [head[0], head[16], head[32], head[48]]
     val fifteen = Vec<U32, 16>.splat(15u32)
     val idle = Vec<U32, 16>.splat(16u32)
     for (segment in 0u64 until COUNT) {
-      var ready = 0xffffu64 ^ laneMask(Vec<U32, 16>.load(steps, 0).lt(fifteen))
+      var ready0 = 0xffffu64 ^ laneMask(Vec<U32, 16>.load(steps, 0).lt(fifteen))
       for (slot in 0u64 until 16u64) {
-        if (ready == 0u64 || cursor >= total || cursor.toU64() >= COUNT) { break }
-        val lane = ctz(ready).toU64() & 15u64
-        ready = ready & (ready -% 1u64)
+        if (ready0 == 0u64 || cursor >= total || cursor.toU64() >= COUNT) { break }
+        val lane = ctz(ready0).toU64() & 15u64
+        ready0 = ready0 & (ready0 -% 1u64)
         val chain = jobs[cursor.toU64()]
         if (chain.toU64() < COUNT) {
           chains[lane] = chain
           steps[lane] = starts[chain.toU64()]
           val from = N * chain.toU64()
           for (word in 0u64 until WORDS) {
-            nodes[16u64 * word + lane] = sig.loadBe32(from + 4u64 * word)
+            nodes.s[16u64 * word + lane] = sig.loadBe32(from + 4u64 * word)
           }
         }
         cursor = cursor +% 1u32
       }
-      val position = Vec<U32, 16>.load(steps, 0)
-      val live = position.lt(fifteen)
-      val mask = laneMask(live)
-      if (mask == 0u64) { break }
-      val run = minLane(blend(live, fifteen -% position, idle))
-      val active = countBits(Vec<U32, 4>.splat(mask.truncU32())).lane(0)
-      if (active <= 4u32 && cursor == total) {
-        slhZenShaNiTail(nodes, mid, shaHead, chains, steps, run, N)
-      } else {
-        // W4 enters only the A and E words of the prefix.
-        val w4 = Vec<U32, 16>.load(chains, 0) << 16
-        (a4 +% w4).store(p, 0)
-        (e4 +% w4).store(p, 64)
-        w4.store(p, 192)
-        slhZenSha256Chain16(nodes, mid, p, steps, run, N)
-      }
-      val next = min(position +% Vec<U32, 16>.splat(run), fifteen)
-      next.store(steps, 0)
-      var done = mask & ~laneMask(next.lt(fifteen))
+      var ready1 = 0xffffu64 ^ laneMask(Vec<U32, 16>.load(steps, 16).lt(fifteen))
       for (slot in 0u64 until 16u64) {
-        if (done == 0u64) { break }
-        val lane = ctz(done).toU64() & 15u64
-        done = done & (done -% 1u64)
+        if (ready1 == 0u64 || cursor >= total || cursor.toU64() >= COUNT) { break }
+        val lane = ctz(ready1).toU64() & 15u64
+        ready1 = ready1 & (ready1 -% 1u64)
+        val chain = jobs[cursor.toU64()]
+        if (chain.toU64() < COUNT) {
+          chains[16u64 + lane] = chain
+          steps[16u64 + lane] = starts[chain.toU64()]
+          val from = N * chain.toU64()
+          for (word in 0u64 until WORDS) {
+            nodes.s[TILE + 16u64 * word + lane] = sig.loadBe32(from + 4u64 * word)
+          }
+        }
+        cursor = cursor +% 1u32
+      }
+      var pos0 = Vec<U32, 16>.load(steps, 0)
+      var pos1 = Vec<U32, 16>.load(steps, 16)
+      var live0 = pos0.lt(fifteen)
+      var live1 = pos1.lt(fifteen)
+      var mask0 = laneMask(live0)
+      var mask1 = laneMask(live1)
+      val maskAll = mask0 | (mask1 << 16)
+      if (maskAll == 0u64) { break }
+      val active = countBits(Vec<U32, 4>.splat(maskAll.truncU32())).lane(0)
+      // Once no refills remain and <= 16 chains are live, compact tile 1 into tile 0 once
+      // so the tail runs in 16-lane AVX-512 (5..16 live) and 4/2-lane SHA-NI (<= 4 live).
+      if (cursor == total && active <= 16u32 && mask1 != 0u64) {
+        var free0 = 0xffffu64 ^ mask0
+        var src1 = mask1
+        for (slot in 0u64 until 16u64) {
+          if (src1 == 0u64 || free0 == 0u64) { break }
+          val fromLane = ctz(src1).toU64() & 15u64
+          src1 = src1 & (src1 -% 1u64)
+          val toLane = ctz(free0).toU64() & 15u64
+          free0 = free0 & (free0 -% 1u64)
+          chains[toLane] = chains[16u64 + fromLane]
+          steps[toLane] = steps[16u64 + fromLane]
+          steps[16u64 + fromLane] = 15u32
+          for (word in 0u64 until WORDS) {
+            nodes.s[16u64 * word + toLane] = nodes.s[TILE + 16u64 * word + fromLane]
+          }
+        }
+        pos0 = Vec<U32, 16>.load(steps, 0)
+        pos1 = Vec<U32, 16>.load(steps, 16)
+        live0 = pos0.lt(fifteen)
+        live1 = pos1.lt(fifteen)
+        mask0 = laneMask(live0)
+        mask1 = laneMask(live1)
+      }
+      val run0 = minLane(blend(live0, fifteen -% pos0, idle))
+      val run1 = minLane(blend(live1, fifteen -% pos1, idle))
+      val run = if (run0 < run1) { run0 } else { run1 }
+      if (active <= 4u32 && cursor == total && mask1 == 0u64) {
+        slhZenShaNiTail(nodes.s.sub(0, 128), mid, shaHead, chains.sub(0, 16), steps.sub(0, 16), run, N)
+      } else if (mask1 == 0u64) {
+        val w4_0 = Vec<U32, 16>.load(chains, 0) << 16
+        (a4 +% w4_0).store(p, 0)
+        (e4 +% w4_0).store(p, 64)
+        w4_0.store(p, 192)
+        slhZenSha256Chain16(nodes.s.sub(0, 128), mid, p.sub(0, 208), steps.sub(0, 16), run, N)
+      } else {
+        val w4_0 = Vec<U32, 16>.load(chains, 0) << 16
+        (a4 +% w4_0).store(p, 0); (e4 +% w4_0).store(p, 64); w4_0.store(p, 192)
+        val w4_1 = Vec<U32, 16>.load(chains, 16) << 16
+        (a4 +% w4_1).store(p, 208); (e4 +% w4_1).store(p, 272); w4_1.store(p, 400)
+        var tail0 = pos0 << 16
+        var tail1 = pos1 << 16
+        val count = if (run <= 15u32) { run } else { 15u32 }
+        for (step in 0u32 until count) {
+          tail0.store(t32.w, 0)
+          tail1.store(t32.w, 16)
+          if ((step & 1u32) == 0u32) {
+            step32(nxt.s, nodes.s, mid, p, t32.w, blk.w)
+          } else {
+            step32(nodes.s, nxt.s, mid, p, t32.w, blk.w)
+          }
+          tail0 = tail0 +% Vec<U32, 16>.splat(0x10000u32)
+          tail1 = tail1 +% Vec<U32, 16>.splat(0x10000u32)
+        }
+        if ((count & 1u32) != 0u32) { nodes.s.sub(0, SZ).copyFrom(nxt.s.sub(0, SZ)) }
+      }
+      val next0 = min(pos0 +% Vec<U32, 16>.splat(run), fifteen)
+      next0.store(steps, 0)
+      var done0 = mask0 & ~laneMask(next0.lt(fifteen))
+      for (slot in 0u64 until 16u64) {
+        if (done0 == 0u64) { break }
+        val lane = ctz(done0).toU64() & 15u64
+        done0 = done0 & (done0 -% 1u64)
         val chain = chains[lane].toU64()
         if (chain < COUNT) {
           val dst = N * chain
           for (word in 0u64 until WORDS) {
-            ends.storeBe32(dst + 4u64 * word, nodes[16u64 * word + lane])
+            ends.storeBe32(dst + 4u64 * word, nodes.s[16u64 * word + lane])
+          }
+        }
+      }
+      if (mask1 != 0u64) {
+        val next1 = min(pos1 +% Vec<U32, 16>.splat(run), fifteen)
+        next1.store(steps, 16)
+        var done1 = mask1 & ~laneMask(next1.lt(fifteen))
+        for (slot in 0u64 until 16u64) {
+          if (done1 == 0u64) { break }
+          val lane = ctz(done1).toU64() & 15u64
+          done1 = done1 & (done1 -% 1u64)
+          val chain = chains[16u64 + lane].toU64()
+          if (chain < COUNT) {
+            val dst = N * chain
+            for (word in 0u64 until WORDS) {
+              ends.storeBe32(dst + 4u64 * word, nodes.s[TILE + 16u64 * word + lane])
+            }
           }
         }
       }
@@ -470,7 +570,80 @@ module SlhZenSha2Refill(N: U64) {
   }
 }
 
-instance SlhZenRefill16 = SlhZenSha2Refill(16)
+// Lean 16-lane refill for SHA2-128s/f (35 chains: 16 lanes keep 100% occupancy with
+// hoisted blk/res and zero per-segment stack initialization).
+@noabort(strict)
+private fun slhZenSha2Refill16(
+  ends: &mut Array<Secret<U8>, 2144>, sig: &Array<Secret<U8>, 560>, mid: &Array<Secret<U32>, 8>,
+  a: &SlhAddress, starts: &Array<U32, 67>, jobs: &Array<U32, 67>, total: U32
+) {
+  var cursor = 0u32
+  var steps: Array<U32, 16> = [15u32; 16]
+  var chains: Array<U32, 16> = [0u32; 16]
+  var nodes: Array<Secret<U32>, 128> = [0u32; 128]
+  var blk = Z256Blk16([0u32; 256])
+  var res = Z256Out16([0u32; 128])
+  var head: Array<U32, 80> = [0u32; 80]
+  var p: Array<Secret<U32>, 208> = [0u32; 208]
+  var a32: Array<U8, 32> = [0u8; 32]
+  slhAddressBytes(a32, a, true)
+  for (word in 0u64 until 4u64) { Vec<U32, 16>.splat(a32.loadBe32(4u64 * word)).store(head, 16u64 * word) }
+  z256_prefix16(p, mid, head)
+  val a4 = Vec<U32, 16>.load(p, 0)
+  val e4 = Vec<U32, 16>.load(p, 64)
+  val shaHead: Array<U32, 4> = [head[0], head[16], head[32], head[48]]
+  val fifteen = Vec<U32, 16>.splat(15u32)
+  val idle = Vec<U32, 16>.splat(16u32)
+  for (segment in 0u64 until 35u64) {
+    var ready = 0xffffu64 ^ laneMask(Vec<U32, 16>.load(steps, 0).lt(fifteen))
+    for (slot in 0u64 until 16u64) {
+      if (ready == 0u64 || cursor >= total || cursor.toU64() >= 35u64) { break }
+      val lane = ctz(ready).toU64() & 15u64
+      ready = ready & (ready -% 1u64)
+      val chain = jobs[cursor.toU64()]
+      if (chain.toU64() < 35u64) {
+        chains[lane] = chain
+        steps[lane] = starts[chain.toU64()]
+        val from = 16u64 * chain.toU64()
+        for (word in 0u64 until 4u64) {
+          nodes[16u64 * word + lane] = sig.loadBe32(from + 4u64 * word)
+        }
+      }
+      cursor = cursor +% 1u32
+    }
+    val position = Vec<U32, 16>.load(steps, 0)
+    val live = position.lt(fifteen)
+    val mask = laneMask(live)
+    if (mask == 0u64) { break }
+    val run = minLane(blend(live, fifteen -% position, idle))
+    val active = countBits(Vec<U32, 4>.splat(mask.truncU32())).lane(0)
+    if (active <= 4u32 && cursor == total) {
+      slhZenShaNiTail(nodes, mid, shaHead, chains, steps, run, 16u64)
+    } else {
+      val w4 = Vec<U32, 16>.load(chains, 0) << 16
+      (a4 +% w4).store(p, 0)
+      (e4 +% w4).store(p, 64)
+      w4.store(p, 192)
+      z256_chain16_n16_in(nodes.sub(0, 64), mid, p, steps, run, blk.w, res.s)
+    }
+    val next = min(position +% Vec<U32, 16>.splat(run), fifteen)
+    next.store(steps, 0)
+    var done = mask & ~laneMask(next.lt(fifteen))
+    for (slot in 0u64 until 16u64) {
+      if (done == 0u64) { break }
+      val lane = ctz(done).toU64() & 15u64
+      done = done & (done -% 1u64)
+      val chain = chains[lane].toU64()
+      if (chain < 35u64) {
+        val dst = 16u64 * chain
+        for (word in 0u64 until 4u64) {
+          ends.storeBe32(dst + 4u64 * word, nodes[16u64 * word + lane])
+        }
+      }
+    }
+  }
+}
+
 instance SlhZenRefill24 = SlhZenSha2Refill(24)
 instance SlhZenRefill32 = SlhZenSha2Refill(32)
 
@@ -484,7 +657,7 @@ fun slhZenWotsRefill(
   } else if (off <= sig.len) {
     val len = sig.len - off
     if (hash.n == 16u64 && len >= 560u64) {
-      SlhZenRefill16.run(ends, sig.sub(off, 560), hash.sha256, a, starts, jobs, total)
+      slhZenSha2Refill16(ends, sig.sub(off, 560), hash.sha256, a, starts, jobs, total)
     } else if (hash.n == 24u64 && len >= 1224u64) {
       SlhZenRefill24.run(ends, sig.sub(off, 1224), hash.sha256, a, starts, jobs, total)
     } else if (hash.n == 32u64 && len >= 2144u64) {

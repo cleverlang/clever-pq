@@ -26,6 +26,9 @@ data Z256Buf192(val w: Array<Secret<U32>, 192>)
 @align(64)
 data Z256Tail32(val w: Array<U32, 32>)
 
+@align(64)
+data Z256ForsCol(val w: Array<Secret<U32>, 1024>)
+
 // Pre-shifted step words (step << 16) for unrolled 15-step WOTS chains (0..14).
 const Z256_STEP_TAILS: Array<Array<U32, 32>, 15> = [
   [0x00000000u32; 32], [0x00010000u32; 32], [0x00020000u32; 32], [0x00030000u32; 32],
@@ -34,83 +37,63 @@ const Z256_STEP_TAILS: Array<Array<U32, 32>, 15> = [
   [0x000c0000u32; 32], [0x000d0000u32; 32], [0x000e0000u32; 32]
 ]
 
-// Direct PRF + 15-step unrolled ping-pong WOTS chain for 32 lanes (zero copies, zero tail math).
+@noabort(strict)
+fun z256_step32_n16(
+  out: &mut Array<Secret<U32>, 128>, src: &Array<Secret<U32>, 128>, mid: &Array<Secret<U32>, 8>,
+  p: &Array<Secret<U32>, 416>, tail: &Array<U32, 32>, blk: &mut Array<Secret<U32>, 512>
+) {
+  if (!PQ_SLH_ZEN5) { return }
+  sha256x32StepN16(out, src, mid, p, tail, blk)
+}
+
+@noabort(strict)
+fun z256_step32_n24(
+  out: &mut Array<Secret<U32>, 192>, src: &Array<Secret<U32>, 192>, mid: &Array<Secret<U32>, 8>,
+  p: &Array<Secret<U32>, 416>, tail: &Array<U32, 32>, blk: &mut Array<Secret<U32>, 512>
+) {
+  if (!PQ_SLH_ZEN5) { return }
+  sha256x32StepN24(out, src, mid, p, tail, blk)
+}
+
+@noabort(strict)
+fun z256_step32_n32(
+  out: &mut Array<Secret<U32>, 256>, src: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
+  p: &Array<Secret<U32>, 416>, tail: &Array<U32, 32>, blk: &mut Array<Secret<U32>, 512>
+) {
+  if (!PQ_SLH_ZEN5) { return }
+  sha256x32StepN32(out, src, mid, p, tail, blk)
+}
+
+// Direct fused PRF + 15-step WOTS+ chain for 32 lanes (compact ~6.3 KB kernels stay
+// well inside Zen 5's 16 KB Op-Cache with zero intermediate store/reloads or calls).
 @noabort(strict)
 fun z256_wots32_n16(
-  out: &mut Array<Secret<U32>, 128>, nxt: &mut Array<Secret<U32>, 128>,
-  seed: &Array<Secret<U32>, 128>, mid: &Array<Secret<U32>, 8>,
+  out: &mut Array<Secret<U32>, 128>, seed: &Array<Secret<U32>, 128>, mid: &Array<Secret<U32>, 8>,
   pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
   blk: &mut Array<Secret<U32>, 512>
 ) {
   if (!PQ_SLH_ZEN5) { return }
-  sha256x32StepN16(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[1], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[2], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[3], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[4], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[5], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[6], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[7], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[8], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[9], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[10], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[11], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[12], blk)
-  sha256x32StepN16(nxt, out, mid, pF, Z256_STEP_TAILS[13], blk)
-  sha256x32StepN16(out, nxt, mid, pF, Z256_STEP_TAILS[14], blk)
+  sha256x32WotsN16(out, seed, mid, pPrf, pF, blk)
 }
 
 @noabort(strict)
 fun z256_wots32_n24(
-  out: &mut Array<Secret<U32>, 192>, nxt: &mut Array<Secret<U32>, 192>,
-  seed: &Array<Secret<U32>, 192>, mid: &Array<Secret<U32>, 8>,
+  out: &mut Array<Secret<U32>, 192>, seed: &Array<Secret<U32>, 192>, mid: &Array<Secret<U32>, 8>,
   pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
   blk: &mut Array<Secret<U32>, 512>
 ) {
   if (!PQ_SLH_ZEN5) { return }
-  sha256x32StepN24(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[1], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[2], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[3], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[4], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[5], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[6], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[7], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[8], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[9], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[10], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[11], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[12], blk)
-  sha256x32StepN24(nxt, out, mid, pF, Z256_STEP_TAILS[13], blk)
-  sha256x32StepN24(out, nxt, mid, pF, Z256_STEP_TAILS[14], blk)
+  sha256x32WotsN24(out, seed, mid, pPrf, pF, blk)
 }
 
 @noabort(strict)
 fun z256_wots32_n32(
-  out: &mut Array<Secret<U32>, 256>, nxt: &mut Array<Secret<U32>, 256>,
-  seed: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
+  out: &mut Array<Secret<U32>, 256>, seed: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
   pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
   blk: &mut Array<Secret<U32>, 512>
 ) {
   if (!PQ_SLH_ZEN5) { return }
-  sha256x32StepN32(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[0], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[1], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[2], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[3], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[4], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[5], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[6], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[7], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[8], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[9], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[10], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[11], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[12], blk)
-  sha256x32StepN32(nxt, out, mid, pF, Z256_STEP_TAILS[13], blk)
-  sha256x32StepN32(out, nxt, mid, pF, Z256_STEP_TAILS[14], blk)
+  sha256x32WotsN32(out, seed, mid, pPrf, pF, blk)
 }
 
 @noabort(strict)
@@ -258,6 +241,42 @@ fun z256_chain16_n16(out: &mut Array<Secret<U32>, 64>, mid: &Array<Secret<U32>, 
     x1 = Vec<U32, 16>.load(res.s, 16)
     x2 = Vec<U32, 16>.load(res.s, 32)
     x3 = Vec<U32, 16>.load(res.s, 48)
+    t = t +% Vec<U32, 16>.splat(0x10000u32)
+  }
+  x0.store(out, 0)
+  x1.store(out, 16)
+  x2.store(out, 32)
+  x3.store(out, 48)
+}
+
+@noabort(strict)
+fun z256_chain16_n16_in(
+  out: &mut Array<Secret<U32>, 64>, mid: &Array<Secret<U32>, 8>, p: &Array<Secret<U32>, 208>,
+  tail: &Array<U32, 16>, steps: U32,
+  blk: &mut Array<Secret<U32>, 256>, res: &mut Array<Secret<U32>, 128>
+) {
+  if (!PQ_SLH_ZEN5) { return }
+  blk.sub(0, 80).copyFrom(p.sub(128, 80))
+  val zero = Vec<U32, 16>.splat(0u32)
+  zero.store(blk, 160); zero.store(blk, 176); zero.store(blk, 192); zero.store(blk, 208); zero.store(blk, 224)
+  Vec<U32, 16>.splat(0x330u32).store(blk, 240)
+  var x0 = Vec<U32, 16>.load(out, 0)
+  var x1 = Vec<U32, 16>.load(out, 16)
+  var x2 = Vec<U32, 16>.load(out, 32)
+  var x3 = Vec<U32, 16>.load(out, 48)
+  val count = if (steps <= 15u32) { steps } else { 15u32 }
+  var t = Vec<U32, 16>.load(tail, 0) << 16
+  for (step in 0u32 until count) {
+    (t | (x0 >> 16)).store(blk, 80)
+    ((x0 << 16) | (x1 >> 16)).store(blk, 96)
+    ((x1 << 16) | (x2 >> 16)).store(blk, 112)
+    ((x2 << 16) | (x3 >> 16)).store(blk, 128)
+    ((x3 << 16) | Vec<U32, 16>.splat(0x8000u32)).store(blk, 144)
+    sha256x16Tail59(res, mid, p.sub(0, 128), blk)
+    x0 = Vec<U32, 16>.load(res, 0)
+    x1 = Vec<U32, 16>.load(res, 16)
+    x2 = Vec<U32, 16>.load(res, 32)
+    x3 = Vec<U32, 16>.load(res, 48)
     t = t +% Vec<U32, 16>.splat(0x10000u32)
   }
   x0.store(out, 0)
@@ -839,3 +858,137 @@ instance SlhZenPlain32 = SlhZenSha256Wide(false, false, false)
 instance SlhZenCapture32 = SlhZenSha256Wide(true, false, false)
 instance SlhZenRecover32 = SlhZenSha256Wide(false, true, false)
 instance SlhZenSign32 = SlhZenSha256Wide(false, true, true)
+
+// Inline constant-time WOTS+ signature capture during 32-lane leaf generation.
+// PRF writes step 0 into `nxt`; 15 ping-pong steps (0..14) leave step 15 in `out` with zero copy.
+module SlhZenWotsCap(N: U64) {
+  const WORDS: U64 = N / 4
+  const TILE: U64 = 16 * WORDS
+
+  @noabort(strict)
+  inline fun step32(
+    dst: &mut Array<Secret<U32>, 256>, src: &Array<Secret<U32>, 256>,
+    mid: &Array<Secret<U32>, 8>, p: &Array<Secret<U32>, 416>,
+    tail: &Array<U32, 32>, blk: &mut Array<Secret<U32>, 512>
+  ) {
+    if (N == 16u64) { sha256x32StepN16(dst.sub(0, 128), src.sub(0, 128), mid, p, tail, blk) }
+    else if (N == 24u64) { sha256x32StepN24(dst.sub(0, 192), src.sub(0, 192), mid, p, tail, blk) }
+    else { sha256x32StepN32(dst, src, mid, p, tail, blk) }
+  }
+
+  // Capture 1 chain at `capLane` (0..31) for 32-leaf tiles.
+  @noabort(strict)
+  fun run1(
+    out: &mut Array<Secret<U32>, 256>, nxt: &mut Array<Secret<U32>, 256>,
+    seed: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
+    pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
+    blk: &mut Array<Secret<U32>, 512>, capLane: U64,
+    d0: Secret<U32>, s0: &mut Array<Secret<U32>, WORDS>
+  ) {
+    if (!PQ_SLH_ZEN5) { return }
+    val pos0 = if (capLane < 16u64) { capLane & 15u64 } else { TILE + (capLane & 15u64) }
+    step32(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
+    for (w in 0u64 until WORDS) { s0[w] = nxt[pos0 + 16u64 * w] }
+    for (step in 0u32 until 15u32) {
+      val take0 = d0 == step +% 1u32
+      if ((step & 1u32) == 0u32) {
+        step32(out, nxt, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) { s0[w] = select(take0, out[pos0 + 16u64 * w], s0[w]) }
+      } else {
+        step32(nxt, out, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) { s0[w] = select(take0, nxt[pos0 + 16u64 * w], s0[w]) }
+      }
+    }
+  }
+
+  // Capture 2 chains at `capLane` (0..15) across tiles 0 and 1 for 16-leaf tiles.
+  @noabort(strict)
+  fun run2(
+    out: &mut Array<Secret<U32>, 256>, nxt: &mut Array<Secret<U32>, 256>,
+    seed: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
+    pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
+    blk: &mut Array<Secret<U32>, 512>, capLane: U64,
+    d0: Secret<U32>, d1: Secret<U32>,
+    s0: &mut Array<Secret<U32>, WORDS>, s1: &mut Array<Secret<U32>, WORDS>
+  ) {
+    if (!PQ_SLH_ZEN5) { return }
+    val pos0 = capLane & 15u64
+    val pos1 = TILE + pos0
+    step32(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
+    for (w in 0u64 until WORDS) {
+      s0[w] = nxt[pos0 + 16u64 * w]
+      s1[w] = nxt[pos1 + 16u64 * w]
+    }
+    for (step in 0u32 until 15u32) {
+      val sNext = step +% 1u32
+      val take0 = d0 == sNext
+      val take1 = d1 == sNext
+      if ((step & 1u32) == 0u32) {
+        step32(out, nxt, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) {
+          s0[w] = select(take0, out[pos0 + 16u64 * w], s0[w])
+          s1[w] = select(take1, out[pos1 + 16u64 * w], s1[w])
+        }
+      } else {
+        step32(nxt, out, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) {
+          s0[w] = select(take0, nxt[pos0 + 16u64 * w], s0[w])
+          s1[w] = select(take1, nxt[pos1 + 16u64 * w], s1[w])
+        }
+      }
+    }
+  }
+
+  // Capture 4 chains at `capLane` (0..7) across halves of tiles 0 and 1 for 8-leaf tiles.
+  @noabort(strict)
+  fun run4(
+    out: &mut Array<Secret<U32>, 256>, nxt: &mut Array<Secret<U32>, 256>,
+    seed: &Array<Secret<U32>, 256>, mid: &Array<Secret<U32>, 8>,
+    pPrf: &Array<Secret<U32>, 416>, pF: &Array<Secret<U32>, 416>,
+    blk: &mut Array<Secret<U32>, 512>, capLane: U64,
+    d0: Secret<U32>, d1: Secret<U32>, d2: Secret<U32>, d3: Secret<U32>,
+    s0: &mut Array<Secret<U32>, WORDS>, s1: &mut Array<Secret<U32>, WORDS>,
+    s2: &mut Array<Secret<U32>, WORDS>, s3: &mut Array<Secret<U32>, WORDS>
+  ) {
+    if (!PQ_SLH_ZEN5) { return }
+    val pos0 = capLane & 7u64
+    val pos1 = 8u64 + pos0
+    val pos2 = TILE + pos0
+    val pos3 = TILE + 8u64 + pos0
+    step32(nxt, seed, mid, pPrf, Z256_STEP_TAILS[0], blk)
+    for (w in 0u64 until WORDS) {
+      s0[w] = nxt[pos0 + 16u64 * w]
+      s1[w] = nxt[pos1 + 16u64 * w]
+      s2[w] = nxt[pos2 + 16u64 * w]
+      s3[w] = nxt[pos3 + 16u64 * w]
+    }
+    for (step in 0u32 until 15u32) {
+      val sNext = step +% 1u32
+      val take0 = d0 == sNext
+      val take1 = d1 == sNext
+      val take2 = d2 == sNext
+      val take3 = d3 == sNext
+      if ((step & 1u32) == 0u32) {
+        step32(out, nxt, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) {
+          s0[w] = select(take0, out[pos0 + 16u64 * w], s0[w])
+          s1[w] = select(take1, out[pos1 + 16u64 * w], s1[w])
+          s2[w] = select(take2, out[pos2 + 16u64 * w], s2[w])
+          s3[w] = select(take3, out[pos3 + 16u64 * w], s3[w])
+        }
+      } else {
+        step32(nxt, out, mid, pF, Z256_STEP_TAILS[step.toU64()], blk)
+        for (w in 0u64 until WORDS) {
+          s0[w] = select(take0, nxt[pos0 + 16u64 * w], s0[w])
+          s1[w] = select(take1, nxt[pos1 + 16u64 * w], s1[w])
+          s2[w] = select(take2, nxt[pos2 + 16u64 * w], s2[w])
+          s3[w] = select(take3, nxt[pos3 + 16u64 * w], s3[w])
+        }
+      }
+    }
+  }
+}
+
+instance SlhZenWotsCap16 = SlhZenWotsCap(16)
+instance SlhZenWotsCap24 = SlhZenWotsCap(24)
+instance SlhZenWotsCap32 = SlhZenWotsCap(32)

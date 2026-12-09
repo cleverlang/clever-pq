@@ -1245,12 +1245,11 @@ fun z512_h16_n24(
 ) {
   if (!PQ_SLH_ZEN5) { return }
   var blk = Z512Blk16([0u64; 256])
-  var res = Z512Out16([0u64; 128])
-  z512PackH24(blk.w.sub(0, 128), p0, adr.sub(0, 8), children.sub(0, 48))
-  z512PackH24(blk.w.sub(128, 128), p1, adr.sub(8, 8), children.sub(48, 48))
-  sha512x16Tail78(res.s, mid, p0.sub(0, 64), p1.sub(0, 64), blk.w)
-  out.sub(0, 24).copyFrom(res.s.sub(0, 24))
-  out.sub(24, 24).copyFrom(res.s.sub(64, 24))
+  var tail: Array<U64, 16> = [0u64; 16]
+  val mask = Vec<U64, 8>.splat(0xffffffffffff0000u64)
+  (Vec<U64, 8>.load(adr, 0) & mask).store(tail, 0)
+  (Vec<U64, 8>.load(adr, 8) & mask).store(tail, 8)
+  sha512x16StepN24(out, children, mid, p0, p1, tail, blk.w)
 }
 
 @noabort(strict)
@@ -1261,12 +1260,11 @@ fun z512_h16_n32(
 ) {
   if (!PQ_SLH_ZEN5) { return }
   var blk = Z512Blk16([0u64; 256])
-  var res = Z512Out16([0u64; 128])
-  z512PackH32(blk.w.sub(0, 128), p0, adr.sub(0, 8), children.sub(0, 64))
-  z512PackH32(blk.w.sub(128, 128), p1, adr.sub(8, 8), children.sub(64, 64))
-  sha512x16Tail78(res.s, mid, p0.sub(0, 64), p1.sub(0, 64), blk.w)
-  out.sub(0, 32).copyFrom(res.s.sub(0, 32))
-  out.sub(32, 32).copyFrom(res.s.sub(64, 32))
+  var tail: Array<U64, 16> = [0u64; 16]
+  val mask = Vec<U64, 8>.splat(0xffffffffffff0000u64)
+  (Vec<U64, 8>.load(adr, 0) & mask).store(tail, 0)
+  (Vec<U64, 8>.load(adr, 8) & mask).store(tail, 8)
+  sha512x16StepN32(out, children, mid, p0, p1, tail, blk.w)
 }
 
 @noabort(strict)
