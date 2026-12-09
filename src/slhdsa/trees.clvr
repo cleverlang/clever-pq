@@ -106,6 +106,8 @@ fun slhWotsFromSig(
 
   if (PQ_SLH_ZEN5) {
     slhZenWotsRefill(ends, sig, off, hash, address, count, starts, jobs, total)
+  } else if (PQ_SLH_M5 && hash.shake) {
+    slhM5ShakeWotsRefill3(ends, sig, off, hash, address, count, starts, jobs, total)
   } else {
     var cursor = 0u32
     var steps: Array<U32, 4> = [15u32; 4]
@@ -172,42 +174,47 @@ fun slhWotsRecoverPrivate(
   var digits: Array<Secret<U8>, 67> = [0u8; 67]
   slhWotsDigits(digits, message, n)
   var ends: Array<Secret<U8>, 2144> = [0u8; 2144]
-  val keys: Array<U32, 4> = [address.keyPair; 4]
-  val prefix = if (hash.shake) { SLH_SHA256_NO_PREFIX } else { slhSha256Prefix(hash, address, false) }
-  for (group in 0u64 until (count + 3u64) / 4u64) {
-    var nodes: Array<Secret<U8>, 128> = [0u8; 128]
-    var chains: Array<U32, 4> = [0u32; 4]
-    var starts: Array<Secret<U32>, 4> = [15u32; 4]
-    for (lane in 0u64 until 4u64) {
-      val chain = 4u64 * group + lane
-      chains[lane] = chain.truncU32()
-      if (chain < 67u64 && chain < count) {
-        starts[lane] = digits[chain].toU32()
-        slhReadNode(nodes.sub(32u64 * lane, 32), sig, off +% chain *% n, n)
-      }
-    }
-    for (step in 0u32 until 15u32) {
-      val previous = nodes
-      val batch = SlhBatchAddress(address, keys, chains, [step; 4])
-      if (hash.shake) {
-        slhShakeVerifyChain4(nodes, hash, batch, 1u32)
-      } else if (PQ_SLH_WASM) {
-        var selected: Array<Secret<U8>, 32> = [0u8; 32]
-        slhWasmSha256Tweak4(nodes, selected, hash, batch, SLH_EMPTY_BATCH, false, false, 1u32, 4u32, 0u32)
-      } else {
-        slhSha256Verify4(nodes, hash, batch, prefix, 1u32)
-      }
+  if (PQ_SLH_M5) {
+    if (hash.shake) { slhM5ShakeRecover3(ends, sig, off, hash, address, digits, count) }
+    else { slhM5Sha256Recover(ends, sig, off, hash, address, digits) }
+  } else {
+    val keys: Array<U32, 4> = [address.keyPair; 4]
+    val prefix = if (hash.shake) { SLH_SHA256_NO_PREFIX } else { slhSha256Prefix(hash, address, false) }
+    for (group in 0u64 until (count + 3u64) / 4u64) {
+      var nodes: Array<Secret<U8>, 128> = [0u8; 128]
+      var chains: Array<U32, 4> = [0u32; 4]
+      var starts: Array<Secret<U32>, 4> = [15u32; 4]
       for (lane in 0u64 until 4u64) {
-        val take = step >= starts[lane]
-        for (word in 0u64 until 4u64) {
-          val pos = 32u64 * lane + 8u64 * word
-          nodes.storeLe64(pos, select(take, nodes.loadLe64(pos), previous.loadLe64(pos)))
+        val chain = 4u64 * group + lane
+        chains[lane] = chain.truncU32()
+        if (chain < 67u64 && chain < count) {
+          starts[lane] = digits[chain].toU32()
+          slhReadNode(nodes.sub(32u64 * lane, 32), sig, off +% chain *% n, n)
         }
       }
-    }
-    for (lane in 0u64 until 4u64) {
-      val chain = 4u64 * group + lane
-      if (chain < count) { slhStoreNode(ends, chain *% n, nodes.sub(32u64 * lane, 32), n) }
+      for (step in 0u32 until 15u32) {
+        val previous = nodes
+        val batch = SlhBatchAddress(address, keys, chains, [step; 4])
+        if (hash.shake) {
+          slhShakeVerifyChain4(nodes, hash, batch, 1u32)
+        } else if (PQ_SLH_WASM) {
+          var selected: Array<Secret<U8>, 32> = [0u8; 32]
+          slhWasmSha256Tweak4(nodes, selected, hash, batch, SLH_EMPTY_BATCH, false, false, 1u32, 4u32, 0u32)
+        } else {
+          slhSha256Verify4(nodes, hash, batch, prefix, 1u32)
+        }
+        for (lane in 0u64 until 4u64) {
+          val take = step >= starts[lane]
+          for (word in 0u64 until 4u64) {
+            val pos = 32u64 * lane + 8u64 * word
+            nodes.storeLe64(pos, select(take, nodes.loadLe64(pos), previous.loadLe64(pos)))
+          }
+        }
+      }
+      for (lane in 0u64 until 4u64) {
+        val chain = 4u64 * group + lane
+        if (chain < count) { slhStoreNode(ends, chain *% n, nodes.sub(32u64 * lane, 32), n) }
+      }
     }
   }
   val pkAddr = address.copy(kind = SLH_WOTS_PK, heightOrChain = 0u32, indexOrStep = 0u32)
@@ -237,7 +244,7 @@ private fun slhNarrowSha2WotsLeaves8(
   if (PQ_SLH_WASM) {
     FkWasmSha256X2.wotsLeaves(out, hash.sha256, seed, address.layer, address.tree, first, selected, digits, lane.toU64())
   } else {
-    SlhM5Sha256X8.wotsLeaves(out, hash.sha256, seed, address.layer, address.tree, first, selected, digits, lane.toU64())
+    SlhM5Sha256X8.wotsLeaves(out, hash, seed, address.layer, address.tree, first, selected, digits, lane.toU64())
   }
   val off = capture.offset
   if (lane < 8u32 && off <= sig.len && 560u64 <= sig.len - off) {
@@ -253,7 +260,7 @@ fun slhWotsLeaves4(
   val n = hash.n
   if (n > 32u64) { return }
   if (PQ_SLH_M5 && three) {
-    slhM5ShakeWotsLeaves3(out.sub(0, 96), hash, seed, address, first, sig, capture, captureLane.toU64())
+    slhM5ShakeWotsLeaves(out.sub(0, 96), hash, seed, address, first, sig, capture, captureLane.toU64(), false)
     return
   }
   val count = 2u64 * n + 3u64
@@ -339,7 +346,7 @@ fun slhTreeHash(
     val leaves = 1u64 << tileHeight
     // Each tile has 8, 16 or 32 leaves. Use full three-leaf batches
     // where they fit and finish with full four-leaf batches.
-    // On M5 a padded three-leaf batch beats a four-leaf one for 8- and 32-leaf tiles.
+    // The final two leaves of an 8- or 32-leaf M5 tile share one vector pair.
     val triples = if (PQ_SLH_WASM || fors || !hash.shake) { 0u64 }
       else if (leaves == 8u64) { if (PQ_SLH_M5) { 3u64 } else { 0u64 } }
       else if (leaves == 16u64) { 4u64 } else if (PQ_SLH_M5) { 11u64 } else { 8u64 }
@@ -358,25 +365,37 @@ fun slhTreeHash(
         val lane = if (capture.emit && target >= start) { (target -% start).toU64() } else { leaves }
         slhZenSha2WotsLeaves(tile, hash, seed, address, start, leaves, sig, capture, if (lane < leaves) { lane } else { 32u64 })
       }
+    } else if (PQ_SLH_M5 && fors && hash.shake && n >= 24u64) {
+      slhM5ShakeForsTile(tile, hash, seed, address, start, leaves)
     } else {
       for (batch in 0u64 until triples) {
         val offset = 3u64 *% batch
         val leaf = start +% offset.truncU32()
         val lane = target -% leaf
-        val captureLane = if (capture.emit && target >= leaf && lane < 3u32) { lane } else { 4u32 }
+        val captureLane = if (capture.emit && target >= leaf && lane < 3u32 && offset +% lane.toU64() < leaves) {
+          lane
+        } else { 4u32 }
         var groupNodes: Array<Secret<U8>, 128> = [0u8; 128]
-        slhWotsLeaves4(groupNodes, hash, seed, address, leaf, sig, capture, captureLane, true)
+        if (PQ_SLH_M5 && offset + 2u64 == leaves) {
+          slhM5ShakeWotsLeaves(groupNodes.sub(0, 96), hash, seed, address, leaf, sig, capture, captureLane.toU64(), true)
+        } else {
+          slhWotsLeaves4(groupNodes, hash, seed, address, leaf, sig, capture, captureLane, true)
+        }
         for (i in 0u64 until 3u64) {
           val slot = offset +% i
           if (slot < 32u64) { tile.sub(32u64 * slot, 32).copyFrom(groupNodes.sub(32u64 * i, 32)) }
         }
       }
-      if (!fors && !hash.shake && n == 16u64) {
+      if (!fors && !hash.shake && (PQ_SLH_M5 || n == 16u64)) {
         for (batch in 0u64 until leaves / 8u64) {
           if (batch < 4u64) {
             val leaf = start +% (batch.truncU32() << 3)
             val lane = if (capture.emit && target >= leaf) { target -% leaf } else { 8u32 }
-            slhNarrowSha2WotsLeaves8(tile.sub(256u64 * batch, 256), hash, seed, address, leaf, sig, capture, lane)
+            if (PQ_SLH_M5 && n != 16u64) {
+              slhM5WideSha2WotsLeaves8(tile.sub(256u64 * batch, 256), hash, seed, address, leaf, sig, capture, lane)
+            } else {
+              slhNarrowSha2WotsLeaves8(tile.sub(256u64 * batch, 256), hash, seed, address, leaf, sig, capture, lane)
+            }
           }
         }
       } else {
@@ -408,10 +427,12 @@ fun slhTreeHash(
       val baseParent = address.copy(heightOrChain = level +% 1u32, indexOrStep = firstChild >> 1)
       if (m5Sha512) {
         if (n == 24u64) {
-          SlhM5Sha512N24.reduceLevel(tile, hash.sha512, hPrefix, parents, level +% 1u32, firstChild >> 1)
+          SlhM5Sha512N24.reduceLevel(tile, hash.sha512, hPrefix, parents, level +% 1u32, firstChild >> 1, SLH_M5_SHA512_NO_INDICES)
         } else {
-          SlhM5Sha512N32.reduceLevel(tile, hash.sha512, hPrefix, parents, level +% 1u32, firstChild >> 1)
+          SlhM5Sha512N32.reduceLevel(tile, hash.sha512, hPrefix, parents, level +% 1u32, firstChild >> 1, SLH_M5_SHA512_NO_INDICES)
         }
+      } else if (PQ_SLH_M5 && fors && hash.shake && n >= 24u64 && parents >= 8u64) {
+        slhM5ShakeTreeParents(tile, hash, baseParent, parents)
       } else if (!(PQ_SLH_ZEN5 && slhZenTreeParents(tile, hash, baseParent, firstChild >> 1, parents))) {
         for (batch in 0u64 until parents / 4u64) {
           if (batch < 4u64) {
@@ -465,6 +486,10 @@ fun slhRootFromAuth(
 ) {
   val n = hash.n
   if (n > 32u64 || height > 14u32) { return }
+  if (PQ_SLH_M5 && !hash.shake && (n == 24u64 || n == 32u64)) {
+    slhM5Sha512XmssRoot(node, sig, off, hash, address, height, leaf)
+    return
+  }
   if (PQ_SLH_ZEN5 && !hash.shake && n == 16u64 && off <= sig.len) {
     zVerifyXmssRoot(node, sig.sub(off, sig.len - off), height.toU64(), hash.sha256, address, leaf)
     return
@@ -484,9 +509,9 @@ fun slhRootFromAuth(
   }
 }
 
-private fun slhM5ShakeWotsLeaves3(
+private fun slhM5ShakeWotsLeaves(
   out: &mut Array<Secret<U8>, 96>, hash: &SlhHash, seed: &Array<Secret<U8>, 32>,
-  a: &SlhAddress, first: U32, sig: &mut Slice<Secret<U8>>, capture: &SlhWotsCapture, lane: U64
+  a: &SlhAddress, first: U32, sig: &mut Slice<Secret<U8>>, capture: &SlhWotsCapture, lane: U64, two: Bool
 ) {
   val n = hash.n
   var digits: Array<Secret<U32>, 67> = [0u32; 67]
@@ -495,11 +520,14 @@ private fun slhM5ShakeWotsLeaves3(
     for (i in 0u64 until 67u64) { digits[i] = capture.digits[i].toU32() }
   }
   if (n == 16u64) {
-    FkShakeN16.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 560), digits.sub(0, 35), lane)
+    if (two) { FkShakeX2N16.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 560), digits.sub(0, 35), lane) }
+    else { FkShakeN16.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 560), digits.sub(0, 35), lane) }
   } else if (n == 24u64) {
-    FkShakeN24.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 1224), digits.sub(0, 51), lane)
+    if (two) { FkShakeX2N24.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 1224), digits.sub(0, 51), lane) }
+    else { FkShakeN24.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected.sub(0, 1224), digits.sub(0, 51), lane) }
   } else {
-    FkShakeN32.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected, digits, lane)
+    if (two) { FkShakeX2N32.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected, digits, lane) }
+    else { FkShakeN32.wotsLeaves3(out, hash.seed, seed, a.layer, a.tree, first, selected, digits, lane) }
   }
   val len = (2u64 *% n +% 3u64) *% n
   val off = capture.offset
