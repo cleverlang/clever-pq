@@ -20,6 +20,13 @@ bool slhdsa_fors_tree_job(uint8_t set, SLH_IN(sk), SLH_IN(plan), uint32_t tree,
                           uint32_t part, bool twin, SLH_OUT(root), SLH_OUT(payload));
 bool slhdsa_xmss_tree_job(uint8_t set, SLH_IN(sk), SLH_IN(plan), uint32_t layer,
                           uint32_t part, bool twin, SLH_OUT(root), SLH_OUT(payload));
+bool slhdsa_packed_tree(uint8_t set, bool fors, uint32_t height, uint32_t index,
+                        uint32_t part, bool twin, bool prefer_x4, SLH_IN(sk), SLH_IN(plan),
+                        SLH_OUT(root), SLH_OUT(path));
+bool slhdsa_reduce_fors_tree(uint8_t set, uint32_t tree, SLH_IN(sk), SLH_IN(plan), SLH_IN(rows),
+                             SLH_OUT(pair), SLH_OUT(path));
+bool slhdsa_reduce_slot(uint8_t set, uint32_t slot, uint32_t height, SLH_IN(sk), SLH_IN(plan),
+                        SLH_IN(rows), SLH_IN(cache), SLH_OUT(root), SLH_OUT(stage));
 bool slhdsa_verify_prepare(uint8_t set, bool hedged, SLH_IN(sk), SLH_IN(msg),
                            SLH_IN(ctx), SLH_IN(addrnd), SLH_IN(plan), SLH_IN(stage),
                            uint8_t *digest);
@@ -51,8 +58,7 @@ SLH_KEYGEN_PAIR(256f);
 /* Optional wall-clock hooks for the instrumented benchmark only. */
 #ifdef CLEVER_SLHDSA_BENCH_PROFILE
 enum SlhBenchEvent { SLH_CACHE_BEGIN, SLH_CACHE_END, SLH_PREPARE_BEGIN, SLH_TREES_BEGIN,
-                     SLH_PUBLISH1, SLH_BARRIER1, SLH_REDUCE_BEGIN, SLH_WOTS_BEGIN,
-                     SLH_PUBLISH2, SLH_BARRIER2, SLH_RELEASE_BEGIN, SLH_RELEASE_END,
+                     SLH_RELEASE_BEGIN, SLH_RELEASE_END,
                      SLH_CLEANUP_END, SLH_EVENT_COUNT };
 enum SlhBenchJob { SLH_FORS, SLH_XMSS, SLH_WOTS, SLH_VERIFY };
 void slh_bench_mark(enum SlhBenchEvent event);

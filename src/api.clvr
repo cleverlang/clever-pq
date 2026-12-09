@@ -1117,3 +1117,22 @@ export fun slhdsa_verify_slot(
 export fun slhdsa_release(
   set: U8, diffs: &Slice<Secret<U8>>, stage: &Slice<Secret<U8>>, sig: &mut Bytes
 ): Bool = slhJobRelease(set, diffs, stage, sig)
+
+// The scheduler retains the private stage until every slot has joined.
+@noabort(strict)
+export fun slhdsa_packed_tree(
+  set: U8, fors: Bool, height: U32, index: U32, part: U32, twin: Bool, prefer_x4: Bool,
+  sk: &Slice<Secret<U8>>, plan: &Bytes, root: &mut Slice<Secret<U8>>, path: &mut Slice<Secret<U8>>
+): Bool = slhPackedTree(set, fors, height, index, part, twin, prefer_x4, sk, plan, root, path)
+
+@noabort(strict)
+export fun slhdsa_reduce_slot(
+  set: U8, slot: U32, height: U32, sk: &Slice<Secret<U8>>, plan: &Bytes, rows: &Slice<Secret<U8>>,
+  cache: &Slice<Secret<U8>>, root: &mut Slice<Secret<U8>>, stage: &mut Slice<Secret<U8>>
+): Bool = slhReduceSlot(set, slot, height, sk, plan, rows, cache, root, stage)
+
+@noabort(strict)
+export fun slhdsa_reduce_fors_tree(
+  set: U8, tree: U32, sk: &Slice<Secret<U8>>, plan: &Bytes, rows: &Slice<Secret<U8>>,
+  pair: &mut Slice<Secret<U8>>, path: &mut Slice<Secret<U8>>
+): Bool = slhReduceForsTree(set, tree, sk, plan, rows, pair, path)

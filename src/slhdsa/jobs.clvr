@@ -1,5 +1,7 @@
 package pq
 
+import pq.tuning.PQ_SLH_M5
+
 private const SLH_PLAN_BYTES: U64 = 96
 private const SLH_PLAN_R: U64 = 4
 private const SLH_PLAN_DIGEST: U64 = 36
@@ -221,21 +223,40 @@ private fun slhJobWotsSign(
   var digits: Array<Secret<U8>, 67> = [0u8; 67]
   slhWotsDigits(digits, node, n)
   val count = 2u64 * n + 3u64
-  for (chain in 0u64 until count) {
-    val prf = address.copy(kind = SLH_WOTS_PRF, heightOrChain = chain.truncU32(), indexOrStep = 0u32)
-    slhTweak(node, hash, prf, seed.sub(0, n), SLH_EMPTY)
-    var selected = node
+  val keys: Array<U32, 4> = [address.keyPair; 4]
+  val prf = address.copy(kind = SLH_WOTS_PRF)
+  val pp = if (hash.shake) { SLH_SHA256_NO_PREFIX } else { slhSha256Prefix(hash, prf, false) }
+  val fp = if (hash.shake) { SLH_SHA256_NO_PREFIX } else { slhSha256Prefix(hash, address, false) }
+  for (group in 0u64 until (count + 3u64) / 4u64) {
+    var nodes: Array<Secret<U8>, 128> = [0u8; 128]
+    var chains: Array<U32, 4> = [0u32; 4]
+    var targets: Array<Secret<U32>, 4> = [0u32; 4]
+    for (lane in 0u64 until 4u64) {
+      val chain = 4u64 * group + lane
+      chains[lane] = chain.truncU32()
+      if (chain < 67u64) { targets[lane] = digits[chain].toU32() }
+      nodes.sub(32u64 * lane, 32).copyFrom(seed)
+    }
+    val batch = SlhBatchAddress(prf, keys, chains, [0u32; 4])
+    if (hash.shake) { slhShakeVerifyChain4(nodes, hash, batch, 1u32) }
+    else { slhSha256Verify4(nodes, hash, batch, pp, 1u32) }
+    var selected = nodes
     for (step in 0u32 until 15u32) {
-      val addr = address.copy(heightOrChain = chain.truncU32(), indexOrStep = step)
-      val previous = node
-      slhTweak(node, hash, addr, previous.sub(0, n), SLH_EMPTY)
-      val take = digits[chain].toU32() == step +% 1u32
-      for (word in 0u64 until 4u64) {
-        val off = 8u64 * word
-        selected.storeLe64(off, select(take, node.loadLe64(off), selected.loadLe64(off)))
+      val next = SlhBatchAddress(address, keys, chains, [step; 4])
+      if (hash.shake) { slhShakeVerifyChain4(nodes, hash, next, 1u32) }
+      else { slhSha256Verify4(nodes, hash, next, fp, 1u32) }
+      for (lane in 0u64 until 4u64) {
+        val take = targets[lane] == step +% 1u32
+        for (half in 0u64 until 2u64) {
+          val off = 32u64 * lane + 16u64 * half
+          select(take, Vec<U8, 16>.load(nodes, off), Vec<U8, 16>.load(selected, off)).store(selected, off)
+        }
       }
     }
-    slhStoreNode(row, chain *% n, selected, n)
+    for (lane in 0u64 until 4u64) {
+      val chain = 4u64 * group + lane
+      if (chain < count) { slhStoreNode(row, chain *% n, selected.sub(32u64 * lane, 32), n) }
+    }
   }
 }
 
@@ -310,6 +331,115 @@ fun slhXmssTreeJob(
   val selected = !twin && indices.leaf >> (height & 31u32) == part
   var node: Array<Secret<U8>, 32> = [0u8; 32]
   slhTreeHash(node, payload, 0, selected, hash, seed, address, height, start, indices.leaf, SLH_NO_WOTS_CAPTURE)
+  slhStoreNode(root, 0, node, n)
+  true
+}
+
+// Four-leaf XMSS tiles keep the vector leaf kernel intact. Larger SHAKE
+// tiles can also use only x4 groups on a worker that prefers that kernel.
+instance SlhJobSha256X4 = SlhM5Sha256(4)
+instance SlhJobShakeN32 = FkShake(32)
+
+private fun slhJobXmssTile(
+  out: &mut Array<Secret<U8>, 32>, auth: &mut Slice<Secret<U8>>, selected: Bool,
+  hash: &SlhHash, seed: &Array<Secret<U8>, 32>, address: &SlhAddress,
+  height: U32, first: U32, target: U32, preferX4: Bool
+) {
+  if (height < 2u32 || height > 5u32 || hash.n > 32u64) { return }
+  val leaves = 1u64 << height
+  var nodes: Array<Secret<U8>, 1024> = [0u8; 1024]
+  var unused: Array<Secret<U8>, 0> = []
+  // On a Super core the n=32 instance keeps two NEON states and one
+  // scalar state in registers across a chain. Finish with full quads.
+  val triples = if (!PQ_SLH_M5 || preferX4 || !hash.shake || hash.n != 32u64) { 0u64 }
+    else if (height == 5u32) { 8u64 } else if (height == 4u32) { 4u64 } else { 0u64 }
+  for (group in 0u64 until triples) {
+    if (group < 8u64) {
+      var discard: Array<Secret<U8>, 2144> = [0u8; 2144]
+      val digits: Array<Secret<U32>, 67> = [0u32; 67]
+      SlhJobShakeN32.wotsLeaves3(nodes.sub(96u64 * group, 96), hash.seed, seed,
+        address.layer, address.tree, first +% 3u32 *% group.truncU32(), discard, digits, 3u64)
+    }
+  }
+  for (group in (3u64 *% triples) / 4u64 until leaves / 4u64) {
+    if (group < 8u64) {
+      val start = first +% 4u32 *% group.truncU32()
+      if (PQ_SLH_M5 && !hash.shake && hash.n == 16u64) {
+        var discard: Array<Secret<U8>, 560> = [0u8; 560]
+        val digits: Array<Secret<U32>, 35> = [0u32; 35]
+        SlhJobSha256X4.wotsLeaves(nodes.sub(128u64 * group, 128), hash.sha256, seed,
+          address.layer, address.tree, start, discard, digits, 4u64)
+      } else {
+        slhWotsLeaves4(nodes.sub(128u64 * group, 128), hash, seed, address, start,
+          unused, SLH_NO_WOTS_CAPTURE, 4u32, false)
+      }
+    }
+  }
+  val n = hash.n
+  if (n > 32u64) { return }
+  for (level in 0u32 until height) {
+    val sibling = (((target -% first) >> (level & 31u32)) ^ 1u32).toU64()
+    if (selected && sibling < 32u64) {
+      slhStoreNode(auth, level.toU64() *% n, nodes.sub(32u64 * sibling, 32), n)
+    }
+    for (pair in 0u64 until leaves >> ((level +% 1u32) & 63u32)) {
+      if (pair < 16u64) {
+        val addr = address.copy(heightOrChain = level +% 1u32,
+          indexOrStep = (first >> ((level +% 1u32) & 31u32)) +% pair.truncU32())
+        var parent: Array<Secret<U8>, 32> = [0u8; 32]
+        slhTweak(parent, hash, addr, nodes.sub(64u64 * pair, n), nodes.sub(64u64 * pair + 32u64, n))
+        nodes.sub(32u64 * pair, 32).copyFrom(parent)
+      }
+    }
+  }
+  out.copyFrom(nodes.sub(0, 32))
+}
+
+private fun slhPackedXmssHeight(set: U8, p: &SlhParams, height: U32): Bool {
+  height == slhXmssPartHeight(p) || (height == 2u32 && p.hp <= 4u32) ||
+    (set == 11u8 && height == 4u32)
+}
+
+// Only the primary tile containing the public target writes the shared low
+// path. Every primary and twin has a separate, tightly packed root.
+fun slhPackedTree(
+  set: U8, fors: Bool, height: U32, index: U32, part: U32, twin: Bool, preferX4: Bool,
+  sk: &Slice<Secret<U8>>, plan: &Bytes, root: &mut Slice<Secret<U8>>, path: &mut Slice<Secret<U8>>
+): Bool {
+  if (!slhJobSetValid(set)) { return false }
+  val p = slhJobParams(set)
+  val n = p.n
+  if (n > 32u64 || sk.len != 4u64 * n || root.len != n || plan.len != SLH_PLAN_BYTES ||
+      !slhJobPlanValid(plan, set, p)) { return false }
+  var digest: Array<U8, 64> = [0u8; 64]
+  slhJobDigest(digest, plan, p.m)
+  if (fors) {
+    if (index.toU64() >= p.k || height != slhForsPartHeight(p) || height > 10u32 ||
+        part >= 1u32 << ((p.a -% height) & 31u32) || path.len != (1u64 + height.toU64()) *% n) { return false }
+    val leaf = slhForsIndex(digest, index.toU64(), p.a)
+    if (!twin && leaf >> height == part) {
+      return slhForsTreeJob(set, sk, plan, index, part, false, root, path)
+    }
+    // A non-signing tile (including a primary) only computes its own root.
+    var unused: Array<Secret<U8>, 0> = []
+    return slhForsTreeJob(set, sk, plan, index, part, true, root, unused)
+  }
+  if (index >= p.d -% plan[2].toU32() || height > 5u32 ||
+      !slhPackedXmssHeight(set, p, height) ||
+      part >= 1u32 << ((p.hp -% height) & 31u32) || path.len != height.toU64() *% n) { return false }
+  val indices = slhJobIndices(digest, p, index)
+  val hash = slhHashInit(n, set >= 7u8, sk.sub(2u64 * n, n))
+  val addr = SlhAddress(index, indices.tree, SLH_TREE, 0, 0, 0)
+  var seed: Array<Secret<U8>, 32> = [0u8; 32]
+  seed.sub(0, n).copyFrom(sk.sub(0, n))
+  val selected = !twin && indices.leaf >> height == part
+  val first = part << height
+  var node: Array<Secret<U8>, 32> = [0u8; 32]
+  if (height == 2u32 || (PQ_SLH_M5 && hash.shake && height >= 4u32 && (preferX4 || n == 32u64))) {
+    slhJobXmssTile(node, path, selected, hash, seed, addr, height, first, indices.leaf, preferX4)
+  } else {
+    slhTreeHash(node, path, 0, selected, hash, seed, addr, height, first, indices.leaf, SLH_NO_WOTS_CAPTURE)
+  }
   slhStoreNode(root, 0, node, n)
   true
 }
@@ -479,7 +609,7 @@ private fun slhReduceParts(
 
 private fun slhJoinFors(
   out: &mut Array<Secret<U8>, 32>, stage: &mut Slice<Secret<U8>>, rows: &Slice<Secret<U8>>,
-  hash: &SlhHash, digest: &Array<U8, 64>, p: &SlhParams
+  hash: &SlhHash, digest: &Array<U8, 64>, p: &SlhParams, packed: Bool
 ): Secret<U8> {
   val n = p.n
   if (n > 32u64 || p.k > 35u64) { return 1u8 }
@@ -487,7 +617,7 @@ private fun slhJoinFors(
   val base = SlhAddress(0, indices.tree, SLH_FORS_TREE, indices.leaf, 0, 0)
   val height = slhForsPartHeight(p)
   val upper = p.a -% height
-  val rowBytes = (3u64 +% height.toU64()) *% n
+  val rowBytes = if (packed) { 2u64 *% n } else { (3u64 +% height.toU64()) *% n }
   val treeBytes = rowBytes << (upper & 63u32)
   var roots: Array<Secret<U8>, 1120> = [0u8; 1120]
   var twins: Array<Secret<U8>, 1120> = [0u8; 1120]
@@ -495,15 +625,21 @@ private fun slhJoinFors(
   for (tree in 0u64 until p.k) {
     val start = tree *% treeBytes
     if (start > rows.len || treeBytes > rows.len - start) { return 1u8 }
-    val leaf = slhForsIndex(digest, tree, p.a)
-    val selected = (leaf >> (height & 31u32)).toU64() *% rowBytes
-    val off = n +% tree *% (1u64 +% p.a.toU64()) *% n
-    slhJobCopy(stage, off, rows.sub(start, treeBytes), selected +% 2u64 *% n, (1u64 +% height.toU64()) *% n)
-    val first = tree.truncU32() << (upper & 31u32)
     var node: Array<Secret<U8>, 32> = [0u8; 32]
     var twin: Array<Secret<U8>, 32> = [0u8; 32]
-    slhReduceParts(node, stage, off +% n, rows.sub(start, treeBytes), rowBytes, false, hash, base, height, upper, first, leaf)
-    slhReduceParts(twin, noAuth, 0, rows.sub(start, treeBytes), rowBytes, true, hash, base, height, upper, first, leaf)
+    if (packed) {
+      // Each tree deposited its two checked full roots in its first row.
+      slhReadNode(node, rows, start, n)
+      slhReadNode(twin, rows, start +% n, n)
+    } else {
+      val leaf = slhForsIndex(digest, tree, p.a)
+      val selected = (leaf >> (height & 31u32)).toU64() *% rowBytes
+      val off = n +% tree *% (1u64 +% p.a.toU64()) *% n
+      val first = tree.truncU32() << (upper & 31u32)
+      slhJobCopy(stage, off, rows.sub(start, treeBytes), selected +% 2u64 *% n, (1u64 +% height.toU64()) *% n)
+      slhReduceParts(node, stage, off +% n, rows.sub(start, treeBytes), rowBytes, false, hash, base, height, upper, first, leaf)
+      slhReduceParts(twin, noAuth, 0, rows.sub(start, treeBytes), rowBytes, true, hash, base, height, upper, first, leaf)
+    }
     slhStoreNode(roots, tree *% n, node, n)
     slhStoreNode(twins, tree *% n, twin, n)
   }
@@ -580,7 +716,7 @@ private fun slhReduceJobs(
   stage.fill(0u8)
   slhJobCopy(stage, 0, plan, SLH_PLAN_R, n)
   var node: Array<Secret<U8>, 32> = [0u8; 32]
-  diff = diff | slhJoinFors(node, stage, forsRows, hash, digest, p)
+  diff = diff | slhJoinFors(node, stage, forsRows, hash, digest, p, false)
   val initial = slhIndices(digest, p)
   val shift = p.hp & 63u32
   val mask = slhLeafMask(p.hp)
@@ -744,5 +880,92 @@ fun slhJobRelease(set: U8, diffs: &Slice<Secret<U8>>, stage: &Slice<Secret<U8>>,
   for (i in 0u64 until diffs.len) { diff = diff | diffs[i] }
   if (declassify(diff != 0u8)) { return false }
   slhReleaseStage(sig, stage)
+  true
+}
+
+// Slot zero reduces FORS. Each subsequent slot owns one XMSS auth path
+// and the upper boundary of that layer, including the final public root.
+fun slhReduceSlot(
+  set: U8, slot: U32, height: U32, sk: &Slice<Secret<U8>>, plan: &Bytes, rows: &Slice<Secret<U8>>,
+  cache: &Slice<Secret<U8>>, root: &mut Slice<Secret<U8>>, stage: &mut Slice<Secret<U8>>
+): Bool {
+  if (!slhJobSetValid(set)) { return false }
+  val p = slhJobParams(set)
+  val n = p.n
+  if (n > 32u64 || sk.len != 4u64 * n || plan.len != SLH_PLAN_BYTES || !slhJobPlanValid(plan, set, p)
+      || root.len != n || slot > p.d || stage.len != slhXmssSigOffset(p, p.d)) { return false }
+  val layers = plan[2]
+  val fresh = p.d -% layers.toU32()
+  val hash = slhHashInit(n, set >= 7u8, sk.sub(2u64 * n, n))
+  var digest: Array<U8, 64> = [0u8; 64]
+  slhJobDigest(digest, plan, p.m)
+  var node: Array<Secret<U8>, 32> = [0u8; 32]
+  var diff: Secret<U8> = 0u8
+  if (slot == 0u32) {
+    val upper = p.a -% slhForsPartHeight(p)
+    if (rows.len != (2u64 *% n *% p.k) << (upper & 63u32)) { return false }
+    diff = slhJoinFors(node, stage, rows, hash, digest, p, true)
+  } else {
+    val layer = slot -% 1u32
+    val indices = slhJobIndices(digest, p, layer)
+    val off = slhXmssSigOffset(p, layer)
+    val wots = slhWotsBytes(p)
+    if (layer < fresh) {
+      if (!slhPackedXmssHeight(set, p, height)) { return false }
+      val upper = p.hp -% height
+      if (rows.len != (2u64 *% n) << (upper & 63u32)) { return false }
+      val addr = SlhAddress(layer, indices.tree, SLH_TREE, 0, 0, 0)
+      var twin: Array<Secret<U8>, 32> = [0u8; 32]
+      var unused: Array<Secret<U8>, 0> = []
+      slhReduceParts(node, stage, off +% wots, rows, 2u64 *% n, false, hash, addr, height, upper, 0, indices.leaf)
+      slhReduceParts(twin, unused, 0, rows, 2u64 *% n, true, hash, addr, height, upper, 0, indices.leaf)
+      diff = slhNodeDiff(node, twin, n)
+    } else {
+      val leaves = slhXmssLeaves(p)
+      val trees = slhCacheTrees(layers, leaves)
+      val treeBytes = (2u64 *% leaves -% 1u64) *% n
+      val links = 2u64 *% n +% trees *% treeBytes
+      val size = if (layers == 2u8) { links +% leaves *% wots } else { links }
+      val entry = if (slot == p.d) { 0u64 } else { 1u64 +% indices.tree }
+      val start = 2u64 *% n +% entry *% treeBytes
+      if (rows.len != 0u64 || cache.len != size || entry >= trees || indices.leaf.toU64() >= leaves ||
+          start > cache.len || treeBytes > cache.len - start) { return false }
+      if (slot == p.d && layers == 2u8) {
+        slhJobCopy(stage, off, cache, links +% indices.leaf.toU64() *% wots, wots)
+      }
+      slhCachedAuth(stage, off +% wots, cache.sub(start, treeBytes), indices.leaf, leaves, p)
+      slhReadNode(node, cache, start, n)
+    }
+    if (slot == p.d) { diff = diff | slhNodeDiff(node, sk.sub(3u64 * n, n), n) }
+  }
+  slhStoreNode(root, 0, node, n)
+  declassify(diff == 0u8)
+}
+
+fun slhReduceForsTree(
+  set: U8, tree: U32, sk: &Slice<Secret<U8>>, plan: &Bytes, rows: &Slice<Secret<U8>>,
+  pair: &mut Slice<Secret<U8>>, path: &mut Slice<Secret<U8>>
+): Bool {
+  if (!slhJobSetValid(set)) { return false }
+  val p = slhJobParams(set)
+  val n = p.n
+  val height = slhForsPartHeight(p)
+  val upper = p.a -% height
+  if (n > 32u64 || sk.len != 4u64 * n || !slhJobPlanValid(plan, set, p) || tree.toU64() >= p.k ||
+      rows.len != (2u64 *% n) << (upper & 63u32) || pair.len != 2u64 * n ||
+      path.len != p.a.toU64() *% n) { return false }
+  var digest: Array<U8, 64> = [0u8; 64]
+  slhJobDigest(digest, plan, p.m)
+  val leaf = slhForsIndex(digest, tree.toU64(), p.a)
+  val indices = slhIndices(digest, p)
+  val address = SlhAddress(0, indices.tree, SLH_FORS_TREE, indices.leaf, 0, 0)
+  val hash = slhHashInit(n, set >= 7u8, sk.sub(2u64 * n, n))
+  val first = tree << (upper & 31u32)
+  var node: Array<Secret<U8>, 32> = [0u8; 32]
+  var unused: Array<Secret<U8>, 0> = []
+  slhReduceParts(node, path, 0, rows, 2u64 * n, false, hash, address, height, upper, first, leaf)
+  slhStoreNode(pair, 0, node, n)
+  slhReduceParts(node, unused, 0, rows, 2u64 * n, true, hash, address, height, upper, first, leaf)
+  slhStoreNode(pair, n, node, n)
   true
 }

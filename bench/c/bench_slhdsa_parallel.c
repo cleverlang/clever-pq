@@ -1,10 +1,11 @@
 /*
- * Build with a generated object exporting keygen and all five jobs:
- * cc -std=c11 -O3 -Wall -Wextra -Werror -pthread -Ibindings/c -Iout/slh_bench \
- *   -DCLEVER_PQ_HEADER='"slhdsa.h"' -I"$F/zig-out/include" \
- *   bindings/c/clever_pq_signer.c bench/c/bench_slhdsa_parallel.c \
- *   "$SLH_O" "$F/zig-out/lib/libfastslhdsa.a" -o /tmp/bench_parallel
- * Use -Idist for an integrated clever_pq.h / object. $F is fastslhdsa's checkout.
+ * Build with the current unified kernels and fastslhdsa checkout ($F):
+ * mkdir -p out
+ * CLEVER_TV=strict tools/clever.sh c src/api.clvr --require-noabort -o out/slh.c
+ * clang -O3 -mcpu=native -w -c out/slh.c -o out/slh.o
+ * clang -std=c11 -O3 -Wall -Wextra -Werror -pthread -Ibindings/c -Idist \
+ *   -I"$F/zig-out/include" bindings/c/clever_pq_signer.c bench/c/bench_slhdsa_parallel.c \
+ *   out/slh.o "$F/zig-out/lib/libfastslhdsa.a" -o out/bench_parallel
  * Add -DCLEVER_SLHDSA_BENCH_PROFILE to both sources for one phase breakdown per
  * warm Clever signature. Use a separate uninstrumented binary for paired results.
  */
@@ -137,22 +138,14 @@ static void print_batch_profile(unsigned batch, unsigned first, unsigned last,
 }
 
 static void print_profile(const Corpus *c, const Pair *p, unsigned r) {
-  printf("# profile %s T=%u L=%u r=%u cache_build_ms=%.3f prepare_us=%.3f batch1_us=%.3f"
-         " barrier1_us=%.3f reduce_us=%.3f batch2_us=%.3f barrier2_us=%.3f"
+  printf("# profile %s T=%u L=%u r=%u cache_build_ms=%.3f prepare_us=%.3f epoch_us=%.3f"
          " release_us=%.3f cleanup_us=%.3f", tags[c->set], p->threads, p->layers, r,
          p->layers ? us(stamp[SLH_CACHE_BEGIN], stamp[SLH_CACHE_END]) / 1000 : 0,
          us(stamp[SLH_PREPARE_BEGIN], stamp[SLH_TREES_BEGIN]),
-         us(stamp[SLH_TREES_BEGIN], stamp[SLH_BARRIER1]),
-         us(stamp[SLH_BARRIER1], stamp[SLH_REDUCE_BEGIN]),
-         us(stamp[SLH_REDUCE_BEGIN], stamp[SLH_WOTS_BEGIN]),
-         us(stamp[SLH_WOTS_BEGIN], stamp[SLH_BARRIER2]),
-         us(stamp[SLH_BARRIER2], stamp[SLH_RELEASE_BEGIN]),
+         us(stamp[SLH_TREES_BEGIN], stamp[SLH_RELEASE_BEGIN]),
          us(stamp[SLH_RELEASE_BEGIN], stamp[SLH_RELEASE_END]),
          us(stamp[SLH_RELEASE_END], stamp[SLH_CLEANUP_END]));
-  print_batch_profile(1, SLH_FORS, SLH_XMSS, stamp[SLH_PUBLISH1], stamp[SLH_REDUCE_BEGIN]);
-  print_batch_profile(2, SLH_WOTS, SLH_WOTS, stamp[SLH_PUBLISH2], stamp[SLH_RELEASE_BEGIN]);
-  if (p->threads > 1)
-    print_batch_profile(3, SLH_VERIFY, SLH_VERIFY, stamp[SLH_RELEASE_BEGIN], stamp[SLH_RELEASE_END]);
+  print_batch_profile(1, SLH_FORS, SLH_VERIFY, stamp[SLH_TREES_BEGIN], stamp[SLH_RELEASE_BEGIN]);
   putchar('\n');
 }
 #endif

@@ -82,14 +82,14 @@ static int mock_join(pthread_t t, void **value) {
 #undef free
 #undef aligned_alloc
 
-/* Independent golden dimensions for the five kernel stubs. */
+/* Independent FIPS 205 dimensions for the kernel stubs. */
 typedef struct {
-  unsigned n, d, h, a, k, f, x, fr, xr, sig;
+  unsigned n, d, h, a, k, f, sig;
 } Spec;
 static const Spec specs[] = {
-  {16,7,9,12,14,4,16,208,112,7856}, {16,22,3,6,33,1,1,144,80,17088},
-  {24,7,9,14,17,16,16,312,168,16224}, {24,22,3,8,33,1,1,264,120,35664},
-  {32,8,8,14,22,16,8,416,224,29792}, {32,17,4,9,35,1,1,384,192,49856}
+  {16,7,9,12,14,4,7856}, {16,22,3,6,33,1,17088},
+  {24,7,9,14,17,16,16224}, {24,22,3,8,33,1,35664},
+  {32,8,8,14,22,16,29792}, {32,17,4,9,35,1,49856}
 };
 static Spec spec(uint8_t set) { assert(set >= 1 && set <= 12); return specs[(set - 1) % 6]; }
 static unsigned wots(Spec p) { return (2 * p.n + 3) * p.n; }
@@ -109,16 +109,17 @@ BOTH(128s, 16) BOTH(128f, 16) BOTH(192s, 24) BOTH(192f, 24) BOTH(256s, 32) BOTH(
 #undef BOTH
 #undef MOCK_KG
 
-enum Fault { CLEAN, PREP, FORS, TREE, REDUCE, WOTS, VERIFY_PREP, VERIFY_SLOT, VERIFY_DIFF, RELEASE, BUILD, LINK };
+enum Fault { CLEAN, PREP, FORS, FORS_TWIN, TREE, REDUCE, WOTS, VERIFY_BIND, VERIFY_PREP, VERIFY_SLOT, VERIFY_DIFF, RELEASE, BUILD, LINK };
 static enum Fault fault;
 static atomic_bool gate_enabled;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static unsigned arrived;
-static bool opened;
+static bool opened, wait_for_verify, verified;
+static unsigned prepare_hits;
 /* Each successful prepare resets the independent once-per-job counters.
  * Cache jobs additionally test per-entry ownership via zeroed output rows. */
-static atomic_uint fors_hits[704], tree_hits[224], wots_hits[22], verify_hits[23];
+static atomic_uint fors_hits[704], tree_hits[256], wots_hits[22], verify_hits[23];
 #define IN(x) const uint8_t *x, uint64_t x##_len
 #define OUT(x) uint8_t *x, uint64_t x##_len
 
@@ -130,40 +131,16 @@ bool slhdsa_prepare(uint8_t set, uint8_t layers, bool hedged, IN(sk), IN(msg), I
   if (!hedged) expect_bytes(addrnd, p.n, 0);
   expect_bytes(plan, plan_len, 0);
   for (unsigned i = 0; i < 2*p.k*p.f; ++i) atomic_store(&fors_hits[i], 0);
-  for (unsigned i = 0; i < 2*(p.d-layers)*p.x; ++i) atomic_store(&tree_hits[i], 0);
+  for (unsigned i = 0; i < sizeof tree_hits / sizeof tree_hits[0]; ++i) atomic_store(&tree_hits[i], 0);
   for (unsigned i = 0; i < p.d; ++i) atomic_store(&wots_hits[i], 0);
   for (unsigned i = 0; i <= p.d; ++i) atomic_store(&verify_hits[i], 0);
+  prepare_hits = 0;
   plan[0] = 1;
   plan[1] = set;
   plan[2] = layers;
   plan[3] = hedged;
   plan[4] = (msg_len ? msg[0] : 0) ^ (ctx_len ? ctx[0] : 0) ^ addrnd[0];
   return fault != PREP;
-}
-
-bool slhdsa_fors_tree_job(uint8_t set, IN(sk), IN(plan), uint32_t tree, uint32_t part,
-                          bool twin, OUT(root), OUT(payload)) {
-  Spec p = spec(set);
-  assert(sk && sk_len == 4*p.n && plan_len == 96 && plan[1] == set);
-  assert(tree < p.k && part < p.f && root_len == p.n);
-  assert(payload == root + (twin ? p.n : 2*p.n));
-  assert(payload_len == (twin ? 0 : p.fr - 2*p.n));
-  unsigned id = tree*p.f + part;
-  assert(atomic_fetch_add(&fors_hits[2*id + twin], 1) == 0);
-  if (atomic_load(&gate_enabled)) {
-    pthread_mutex_lock(&gate);
-    if (!opened) {
-      ++arrived;
-      pthread_cond_broadcast(&changed);
-      while (!opened) pthread_cond_wait(&changed, &gate);
-    }
-    pthread_mutex_unlock(&gate);
-  }
-  expect_bytes(root, root_len, 0);
-  expect_bytes(payload, payload_len, 0);
-  memset(root, mark(id + twin), root_len);
-  memset(payload, mark(id), payload_len);
-  return fault != FORS || id != 0 || !twin;
 }
 
 bool slhdsa_xmss_job(uint8_t set, uint8_t phase, IN(sk), IN(plan), uint32_t layer,
@@ -174,25 +151,56 @@ bool slhdsa_xmss_job(uint8_t set, uint8_t phase, IN(sk), IN(plan), uint32_t laye
   assert(atomic_fetch_add(&wots_hits[layer], 1) == 0);
   expect_bytes(wots_input, p.n, mark(layer));
   assert(row_len == wots(p));
-  expect_bytes(row, row_len, plan[4]);
+  expect_bytes(row, row_len, 0);
   memset(row, mark(layer), row_len);
   return fault != WOTS || layer != 0;
 }
 
-bool slhdsa_xmss_tree_job(uint8_t set, IN(sk), IN(plan), uint32_t layer, uint32_t part,
-                          bool twin, OUT(root), OUT(payload)) {
+bool slhdsa_packed_tree(uint8_t set, bool fors, uint32_t height, uint32_t index,
+                        uint32_t part, bool twin, bool prefer_x4, IN(sk), IN(plan),
+                        OUT(root), OUT(path)) {
+  (void)prefer_x4;
   Spec p = spec(set);
-  assert(sk && sk_len == 4*p.n && plan_len == 96 && plan[1] == set);
-  assert(layer < p.d - plan[2] && part < p.x && root_len == p.n);
-  assert(payload == root + (twin ? p.n : 2*p.n));
-  assert(payload_len == (twin ? 0 : p.xr - 2*p.n));
-  unsigned id = layer*p.x + part;
-  assert(atomic_fetch_add(&tree_hits[2*id + twin], 1) == 0);
+  assert(sk && sk_len == 4*p.n && plan_len == 96 && plan[1] == set && root_len == p.n);
+  unsigned fh = p.a < 10 ? p.a : 10;
+  unsigned xh = p.h < 5 ? p.h : 5;
+#ifndef CLEVER_SLHDSA_COARSE_XMSS
+  if (set <= 6 && p.h <= 4) xh = 2;
+#endif
+  if (set == 11) xh = 4;
+  assert(height == (fors ? fh : xh));
+  unsigned full = fors ? p.a : p.h;
+  unsigned parts = 1u << (full - height);
+  unsigned count = fors ? p.k : p.d - plan[2];
+  assert(index < count && part < parts && path_len == (height + fors)*p.n);
+  unsigned id = index * parts + part;
+  atomic_uint *hit = fors ? fors_hits : tree_hits;
+  assert(atomic_fetch_add(&hit[2*id + twin], 1) == 0);
+  if (wait_for_verify && !fors && index == 0 && !part && !twin) {
+    /* An unrelated layer must verify while this tree is outstanding. */
+    struct timespec deadline;
+    assert(timespec_get(&deadline, TIME_UTC) == TIME_UTC);
+    deadline.tv_sec += 5;
+    pthread_mutex_lock(&gate);
+    while (!verified) assert(!pthread_cond_timedwait(&changed, &gate, &deadline));
+    pthread_mutex_unlock(&gate);
+  }
+  if (fors && atomic_load(&gate_enabled)) {
+    pthread_mutex_lock(&gate);
+    if (!opened) {
+      ++arrived;
+      pthread_cond_broadcast(&changed);
+      while (!opened) pthread_cond_wait(&changed, &gate);
+    }
+    pthread_mutex_unlock(&gate);
+  }
   expect_bytes(root, root_len, 0);
-  expect_bytes(payload, payload_len, 0);
-  memset(root, mark(id + twin), root_len);
-  memset(payload, mark(id), payload_len);
-  return fault != TREE || id != 0 || twin;
+  memset(root, mark(id + (twin && (!fors || fault == FORS_TWIN))), root_len);
+  if (!twin && part == plan[4] % parts) {
+    expect_bytes(path, path_len, 0);
+    memset(path, plan[4], path_len);
+  }
+  return (fault != (fors ? FORS : TREE) || id != 0 || !twin);
 }
 
 bool slhdsa_cache_build_job(uint8_t set, uint8_t layers, uint8_t phase, IN(sk),
@@ -217,56 +225,54 @@ bool slhdsa_cache_build_job(uint8_t set, uint8_t layers, uint8_t phase, IN(sk),
   return fault != LINK || entry != 0;
 }
 
-bool slhdsa_join_hardened(uint8_t set, uint8_t phase, bool hedged, IN(sk), IN(msg), IN(ctx),
-                          IN(addrnd), IN(plan), IN(fors_rows), IN(xmss_rows), IN(cache),
-                          OUT(inputs), OUT(stage), OUT(sig)) {
+bool slhdsa_reduce_fors_tree(uint8_t set, uint32_t tree, IN(sk), IN(plan), IN(rows),
+                             OUT(pair), OUT(path)) {
   Spec p = spec(set);
-  unsigned l = plan[2], b = 1u << p.h;
-  assert(plan_len == 96 && plan[1] == set && sk_len == 4*p.n && hedged == (plan[3] != 0));
-  assert(msg && ctx && addrnd && addrnd_len == p.n && stage_len == p.sig);
-  assert(plan[4] == ((msg_len ? msg[0] : 0) ^ (ctx_len ? ctx[0] : 0) ^ addrnd[0]));
-  assert(fors_rows && xmss_rows && cache && inputs && stage && sig);
-  if (phase == 0) {
-    assert(!sig_len && inputs_len == p.d*p.n);
-    assert(fors_rows_len == p.k*p.f*p.fr && xmss_rows_len == (p.d-l)*p.x*p.xr);
-    for (unsigned i = 0; i < p.k*p.f; ++i) {
-      const uint8_t *row = fors_rows + i*p.fr;
-      expect_bytes(row, p.n, mark(i));
-      expect_bytes(row+p.n, p.n, mark(i+1));
-      expect_bytes(row+2*p.n, p.fr-2*p.n, mark(i));
-    }
-    for (unsigned i = 0; i < (p.d-l)*p.x; ++i) {
-      const uint8_t *row = xmss_rows + i*p.xr;
-      expect_bytes(row, p.n, mark(i));
-      expect_bytes(row+p.n, p.n, mark(i+1));
-      expect_bytes(row+2*p.n, p.xr-2*p.n, mark(i));
-    }
-    size_t tree_bytes = (2*b-1)*p.n, trees = l == 2 ? b+1 : l;
-    assert(cache_len == (l ? 2*p.n + trees*tree_bytes : 0) + (l == 2 ? b*wots(p) : 0));
-    if (l) {
-      assert(!memcmp(cache, sk+2*p.n, 2*p.n));
-      assert(!memcmp(cache+2*p.n, sk+3*p.n, p.n));
-    }
-    if (l == 2)
-      for (unsigned i = 0; i < b; ++i)
-        expect_bytes(cache+2*p.n+trees*tree_bytes+i*wots(p), wots(p), mark(i+3));
-    for (unsigned i = 0; i < p.d; ++i) memset(inputs+i*p.n, mark(i), p.n);
-    memset(stage, plan[4], stage_len);
-    return fault != REDUCE;
+  assert(sk && sk_len == 4*p.n && plan_len == 96 && tree < p.k && pair_len == 2*p.n);
+  assert(rows_len == 2*p.f*p.n && path_len == p.a*p.n);
+  for (unsigned i = 0; i < p.f; ++i) {
+    unsigned id = tree*p.f + i;
+    expect_bytes(rows+2*i*p.n, p.n, mark(id));
+    expect_bytes(rows+(2*i+1)*p.n, p.n, mark(id + (fault == FORS_TWIN)));
   }
-  assert(phase == 1 && !fors_rows_len && !xmss_rows_len && !cache_len && !inputs_len && sig_len == p.sig);
-  unsigned off = (1+p.k*(1+p.a))*p.n;
-  expect_bytes(stage, off, plan[4]);
-  for (unsigned i = 0; i < p.d; ++i) {
-    expect_bytes(stage+off, wots(p), i < p.d-(l == 2) ? mark(i) : plan[4]);
-    off += wots(p);
-    expect_bytes(stage+off, p.h*p.n, plan[4]);
-    off += p.h*p.n;
-  }
-  assert(off == p.sig);
-  memcpy(sig, stage, sig_len);
-  return fault != RELEASE; /* deliberately dirties the caller output on fault */
+  unsigned low = 10*p.n;
+  expect_bytes(path, low, plan[4]);
+  memset(path+low, plan[4], path_len-low);
+  memcpy(pair, rows, pair_len);
+  return true;
 }
+
+bool slhdsa_reduce_slot(uint8_t set, uint32_t slot, uint32_t height, IN(sk), IN(plan),
+                        IN(rows), IN(cache), OUT(root), OUT(stage)) {
+  Spec p = spec(set);
+  unsigned fresh = p.d - plan[2], parts = slot ? 1u << (p.h - height) : p.f;
+  unsigned count = slot ? (slot <= fresh ? parts : 0) : p.k * parts;
+  assert(sk_len == 4*p.n && plan_len == 96 && slot <= p.d && stage_len == p.sig);
+  assert(root_len == p.n && rows_len == 2 * count * p.n);
+  unsigned b = 1u << p.h;
+  unsigned trees = plan[2] == 2 ? 1 + b : plan[2];
+  assert(cache_len == (trees ? 2*p.n + trees*(2*b-1)*p.n : 0) + (plan[2] == 2 ? b*wots(p) : 0));
+  if (cache_len) assert(!memcmp(cache, sk+2*p.n, 2*p.n));
+  for (unsigned i = 0; i < count; ++i) {
+    unsigned id = slot ? (slot - 1)*parts+i : i;
+    expect_bytes(rows+2*i*p.n, p.n, mark(id));
+    expect_bytes(rows+(2*i+1)*p.n, p.n, mark(id+(slot != 0)));
+  }
+  unsigned ht = (1+p.k*(1+p.a))*p.n;
+  if (!slot) {
+    expect_bytes(stage + p.n, p.k * (1 + p.a) * p.n, plan[4]);
+  } else {
+    uint8_t *start = stage + ht + (slot-1)*(wots(p)+p.h*p.n);
+    uint8_t *path = start + wots(p);
+    unsigned low = slot <= fresh ? height*p.n : 0;
+    expect_bytes(path, low, plan[4]);
+    memset(path+low, plan[4], p.h*p.n-low);
+    if (slot == p.d && plan[2] == 2) memset(start, plan[4], wots(p));
+  }
+  memset(root, mark(slot), p.n);
+  return fault != REDUCE;
+}
+
 bool slhdsa_verify_prepare(uint8_t set, bool hedged, IN(sk), IN(msg), IN(ctx),
                            IN(addrnd), IN(plan), IN(stage), uint8_t *digest) {
   Spec p = spec(set);
@@ -275,10 +281,11 @@ bool slhdsa_verify_prepare(uint8_t set, bool hedged, IN(sk), IN(msg), IN(ctx),
   assert(stage_len == p.sig);
   assert(plan[4] == ((msg_len ? msg[0] : 0) ^ (ctx_len ? ctx[0] : 0) ^ addrnd[0]));
   assert(stage[0] == plan[4]);
-  expect_bytes(digest, 64, 0);
+  expect_bytes(stage+1, p.n-1, 0);
   digest[0] = plan[4];
   digest[1] = plan[2];
-  return fault != VERIFY_PREP;
+  ++prepare_hits;
+  return (fault != VERIFY_BIND || prepare_hits != 1) && (fault != VERIFY_PREP || prepare_hits != 2);
 }
 
 bool slhdsa_verify_slot(uint8_t set, uint32_t slot, IN(sk), const uint8_t *digest,
@@ -292,10 +299,18 @@ bool slhdsa_verify_slot(uint8_t set, uint32_t slot, IN(sk), const uint8_t *diges
     unsigned layer = slot - 1;
     off += layer * (wots(p) + p.h*p.n);
     expect_bytes(inputs + layer*p.n, p.n, mark(layer));
+    if (slot < p.d) expect_bytes(inputs + slot*p.n, p.n, mark(slot));
     expect_bytes(stage+off, wots(p), layer < p.d-(digest[1] == 2) ? mark(layer) : digest[0]);
     expect_bytes(stage+off+wots(p), p.h*p.n, digest[0]);
   } else {
-    expect_bytes(stage, off, digest[0]);
+    expect_bytes(inputs, p.n, mark(0));
+    expect_bytes(stage+p.n, off-p.n, digest[0]);
+  }
+  if (wait_for_verify && slot == 3) {
+    pthread_mutex_lock(&gate);
+    verified = true;
+    pthread_cond_signal(&changed);
+    pthread_mutex_unlock(&gate);
   }
   *diff = fault == VERIFY_DIFF && slot == 1;
   return fault != VERIFY_SLOT || slot != 1;
@@ -309,7 +324,7 @@ bool slhdsa_release(uint8_t set, IN(diffs), IN(stage), OUT(sig)) {
     if (diffs[i]) return false;
   }
   memcpy(sig, stage, sig_len);
-  return fault != RELEASE;
+  return fault != RELEASE; /* mock failure after dirtying the output */
 }
 
 #undef IN
@@ -324,6 +339,7 @@ static Signer *make(uint8_t set, unsigned t, unsigned l) {
   return s;
 }
 static void sign_check(Signer *s, bool hedged, int expected) {
+  unsigned epoch = atomic_load(&s->generation);
   size_t written = 1;
   uint8_t msg = 7, ctx[255] = {9}, rnd[32] = {1};
   Spec p = spec(s->set);
@@ -336,6 +352,7 @@ static void sign_check(Signer *s, bool hedged, int expected) {
   if (rc) expect_bytes(sig, p.sig, 0);
   else assert(sig[0] == (hedged ? (7 ^ 9 ^ 1) : 9));
   expect_bytes(s->plan, s->l.work_bytes, 0);
+  if (!rc) assert(atomic_load(&s->generation) == epoch + (s->started != 0));
 }
 static void *busy_sign(void *arg) { sign_check(arg, true, 0); return NULL; }
 
@@ -409,6 +426,9 @@ int main(void) {
   clever_slhdsa_signer_free(delayed);
 
   Signer *s = make(1, 18, 2);
+  wait_for_verify = true;
+  sign_check(s, true, 0);
+  wait_for_verify = false;
   contention(s);
   bad_args(s);
   for (enum Fault f = PREP; f <= RELEASE; ++f) {
@@ -441,6 +461,6 @@ int main(void) {
   assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 19, 0) == -1 && !s);
   assert(clever_slhdsa_signer_new(&s, 1, sk, 64, 1, 256) == -1 && !s);
   clever_slhdsa_signer_free(NULL);
-  puts("PASS: all sets/layers, threads 1..18, job spans and claims, barriers, BUSY, faults, rollback and wipes");
+  puts("PASS: all sets/layers, threads 1..18, one epoch, dependency order, job spans and claims, BUSY, faults, rollback and wipes");
   return 0;
 }

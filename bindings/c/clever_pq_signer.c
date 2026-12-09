@@ -17,6 +17,10 @@
 #include <time.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
+#if defined(__aarch64__) && defined(__ARM_FEATURE_SHA2)
+#include <arm_neon.h>
+#include <sys/sysctl.h>
+#endif
 /* A macOS 14.4+ deployment target has public compare-and-wait. Older
  * targets and other pthread systems use the same predicate with a condvar. */
 #if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
@@ -30,7 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_THREADS = 18, MAX_N = 32, PLAN_BYTES = 96, DIGEST_BYTES = 64 };
+enum { MAX_THREADS = 18, MAX_N = 32, MAX_LAYERS = 22, MAX_FORS = 35, PLAN_BYTES = 96, DIGEST_BYTES = 64 };
 #if defined(__APPLE__) && defined(__aarch64__)
 enum { CACHE_LINE = 128 };
 #else
@@ -56,8 +60,8 @@ static const Shape shapes[] = {SHAPES(sha2), SHAPES(shake)};
 
 typedef struct {
   const Shape *shape;
-  unsigned fparts, xparts, fors_jobs, xmss_jobs, wots_jobs, leaves, trees;
-  size_t fors_row, xmss_row, fors_bytes, xmss_bytes, inputs_bytes;
+  unsigned fh, xh, fparts, xparts, fors_jobs, xmss_jobs, wots_jobs, leaves, trees;
+  size_t fors_bytes, xmss_bytes, inputs_bytes;
   size_t tree_bytes, cache_bytes, wots_bytes, layer_bytes, ht_offset, sig_bytes;
   size_t work_bytes, total;
 } Layout;
@@ -77,16 +81,27 @@ struct Signer {
   _Alignas(CACHE_LINE) atomic_bool caller_waiting;
   _Alignas(CACHE_LINE) atomic_bool failed;
   _Alignas(CACHE_LINE) enum Batch batch;
-  _Alignas(CACHE_LINE) uint8_t data[]; /* cache, then the entire volatile request workspace */
+  atomic_uint fors_parts[MAX_FORS], parts[MAX_LAYERS + 1], verify_deps[MAX_LAYERS];
+  _Alignas(CACHE_LINE) _Atomic uint64_t ready;
+  _Alignas(CACHE_LINE) uint8_t data[]; /* aligned private workspace, then aligned persistent cache */
 };
 
 static const uint8_t empty_input;
 
+#if defined(__APPLE__)
+/* Darwin exposes Annex K when requested before the first libc header. */
+extern int memset_s(void *, size_t, int, size_t);
+#endif
+
 static void wipe(void *ptr, size_t bytes) {
+#if defined(__APPLE__)
+  (void)memset_s(ptr, bytes, 0, bytes);
+#else
   /* An observable indirect call retains the wipe even on dead storage,
    * while libc can clear cache-sized regions with wide stores. */
   static void *(*const volatile clear)(void *, int, size_t) = memset;
   clear(ptr, 0, bytes);
+#endif
 }
 
 static bool equal_bytes(const uint8_t *a, const uint8_t *b, size_t n) {
@@ -99,7 +114,13 @@ static bool layout(uint8_t set, unsigned layers, Layout *l) {
   if (set == 0 || set > sizeof shapes / sizeof shapes[0] || layers > 2) return false;
   const Shape *p = &shapes[set - 1];
   const unsigned bf = p->a < 10 ? p->a : 10;
-  const unsigned bx = p->h < 5 ? p->h : 5;
+  unsigned bx = p->h < 5 ? p->h : 5;
+#ifndef CLEVER_SLHDSA_COARSE_XMSS
+  if (set <= 6 && p->h <= 4) bx = 2;
+#endif
+  if (set == 11) bx = 4; /* 16-leaf tiles on SHAKE-256s */
+  l->fh = bf;
+  l->xh = bx;
   const size_t n = p->n;
   l->shape = p;
   l->fparts = 1u << (p->a - bf);
@@ -109,10 +130,8 @@ static bool layout(uint8_t set, unsigned layers, Layout *l) {
   l->wots_jobs = p->d - (layers == 2);
   l->leaves = 1u << p->h;
   l->trees = layers == 2 ? 1 + l->leaves : layers;
-  l->fors_row = (3 + bf) * n;
-  l->xmss_row = (2 + bx) * n;
-  l->fors_bytes = l->fors_jobs * l->fors_row;
-  l->xmss_bytes = l->xmss_jobs * l->xmss_row;
+  l->fors_bytes = 2 * n * l->fors_jobs;
+  l->xmss_bytes = 2 * n * l->xmss_jobs;
   l->inputs_bytes = p->d * n;
   l->tree_bytes = (2 * l->leaves - 1) * n;
   l->wots_bytes = (2 * n + 3) * n;
@@ -122,12 +141,13 @@ static bool layout(uint8_t set, unsigned layers, Layout *l) {
   l->layer_bytes = l->wots_bytes + p->h * n;
   l->sig_bytes = l->ht_offset + p->d * l->layer_bytes;
   l->work_bytes = PLAN_BYTES + l->fors_bytes + l->xmss_bytes + l->inputs_bytes + l->sig_bytes
-                  + DIGEST_BYTES + p->d + 1;
+                  + n + DIGEST_BYTES + p->d + 1;
   /* Only trusted shapes enter these products: <=513 trees of <=32736 bytes,
-   * 512 links of <=2144 bytes, 560 FORS and 352 XMSS rows of <=416 bytes. */
+   * 512 links of <=2144 bytes, and two n-byte roots per tree tile. */
   _Static_assert(SIZE_MAX >= UINT32_MAX, "SLH-DSA requires at least 32-bit size_t");
   if (sizeof(Signer) > SIZE_MAX - (l->cache_bytes + l->work_bytes)) return false;
-  l->total = sizeof(Signer) + l->cache_bytes + l->work_bytes;
+  l->total = sizeof(Signer) + l->cache_bytes +
+             (l->work_bytes + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE;
   if (l->total > SIZE_MAX - (CACHE_LINE - 1)) return false;
   l->total = (l->total + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE;
   return true;
@@ -137,6 +157,8 @@ size_t clever_slhdsa_signer_bytes(uint8_t set, uint8_t cached_layers) {
   Layout l;
   return layout(set, cached_layers, &l) ? l.total : 0;
 }
+
+static _Thread_local bool prefer_x4;
 
 static bool run_job(Signer *s, enum Batch batch, unsigned id) {
   const Layout *l = &s->l;
@@ -164,17 +186,16 @@ static bool run_job(Signer *s, enum Batch batch, unsigned id) {
                              s->stage, l->sig_bytes, s->inputs, l->inputs_bytes, s->diffs + id);
   const bool twin = (id & 1) != 0;
   id /= 2;
-  if (id < l->fors_jobs) {
-    uint8_t *row = s->fors + id * l->fors_row;
-    return slhdsa_fors_tree_job(s->set, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->fparts,
-                                id % l->fparts, twin, row + (twin ? n : 0), n,
-                                row + 2 * n, twin ? 0 : l->fors_row - 2 * n);
-  }
-  id -= l->fors_jobs;
-  uint8_t *row = s->xmss + id * l->xmss_row;
-  return slhdsa_xmss_tree_job(s->set, s->sk, 4 * n, s->plan, PLAN_BYTES, id / l->xparts,
-                              id % l->xparts, twin, row + (twin ? n : 0), n,
-                              row + 2 * n, twin ? 0 : l->xmss_row - 2 * n);
+  const bool fors = id < l->fors_jobs;
+  if (!fors) id -= l->fors_jobs;
+  unsigned parts = fors ? l->fparts : l->xparts;
+  unsigned index = id / parts;
+  uint8_t *root = (fors ? s->fors : s->xmss) + (2 * id + twin) * n;
+  unsigned height = fors ? l->fh : l->xh;
+  uint8_t *path = fors ? s->stage + n + index * (1 + l->shape->a) * n
+                       : s->stage + l->ht_offset + index * l->layer_bytes + l->wots_bytes;
+  return slhdsa_packed_tree(s->set, fors, height, index, id % parts, twin, prefer_x4,
+                            s->sk, 4 * n, s->plan, PLAN_BYTES, root, n, path, (height + fors) * n);
 }
 
 #ifdef CLEVER_SLHDSA_BENCH_PROFILE
@@ -194,6 +215,95 @@ static bool profiled_job(Signer *s, enum Batch batch, unsigned id) {
 #define profiled_job run_job
 #endif
 
+/* Ready bits 0..d-1 sign WOTS, bits 24..24+d verify. Initial tree
+ * tickets pin all successor work. Every publisher drains ready work before
+ * returning its final ticket. A tardy worker can miss the whole epoch. */
+enum { VERIFY_BIT = 24 };
+
+static void publish(Signer *s, unsigned bit) {
+  atomic_fetch_or_explicit(&s->ready, UINT64_C(1) << bit, memory_order_release);
+}
+
+static void verify_dependency(Signer *s, unsigned layer) {
+  if (atomic_fetch_sub_explicit(&s->verify_deps[layer], 1, memory_order_acq_rel) == 1)
+    publish(s, VERIFY_BIT + layer + 1);
+}
+
+static bool reduce_slot(Signer *s, unsigned slot) {
+  const Layout *l = &s->l;
+  const size_t n = l->shape->n;
+  const unsigned fresh = l->shape->d - s->layers;
+  const uint8_t *rows = s->fors;
+  size_t bytes = l->fors_bytes;
+  if (slot) {
+    bytes = slot <= fresh ? 2 * n * l->xparts : 0;
+    rows = bytes ? s->xmss + (slot - 1) * bytes : &empty_input;
+  }
+  if (!slhdsa_reduce_slot(s->set, slot, l->xh, s->sk, 4 * n, s->plan, PLAN_BYTES,
+                          rows, bytes, s->cache, l->cache_bytes, s->inputs + slot * n, n,
+                          s->stage, l->sig_bytes)) return false;
+  if (!slot) publish(s, VERIFY_BIT);
+  else verify_dependency(s, slot - 1); /* own path and expected root */
+  if (slot < l->wots_jobs) publish(s, slot);
+  else if (slot < l->shape->d) verify_dependency(s, slot); /* input for cached WOTS */
+  return true;
+}
+
+static bool drain_ready(Signer *s) {
+  uint64_t bits = atomic_load_explicit(&s->ready, memory_order_relaxed);
+  while (bits && !atomic_load_explicit(&s->failed, memory_order_relaxed)) {
+    unsigned bit = (unsigned)__builtin_ctzll(bits);
+    uint64_t mask = UINT64_C(1) << bit;
+    if (!atomic_compare_exchange_weak_explicit(&s->ready, &bits, bits ^ mask,
+                                               memory_order_acquire, memory_order_relaxed))
+      continue;
+    if (bit >= VERIFY_BIT) {
+      if (!profiled_job(s, SIGN_VERIFY, bit - VERIFY_BIT)) return false;
+    } else {
+      if (!profiled_job(s, SIGN_WOTS, bit)) return false;
+      verify_dependency(s, bit);
+    }
+    bits = atomic_load_explicit(&s->ready, memory_order_relaxed);
+  }
+  return true;
+}
+
+static bool finish_fors_tree(Signer *s, unsigned tree) {
+  const Layout *l = &s->l;
+  const size_t n = l->shape->n, bytes = 2 * n * l->fparts;
+  uint8_t *rows = s->fors + tree * bytes;
+  if (l->fparts > 1) {
+    uint8_t pair[2 * MAX_N];
+    uint8_t *path = s->stage + (2 + tree * (1 + l->shape->a)) * n;
+    bool ok = slhdsa_reduce_fors_tree(s->set, tree, s->sk, 4 * n, s->plan, PLAN_BYTES,
+                                      rows, bytes, pair, 2 * n, path, l->shape->a * n);
+    if (ok) memcpy(rows, pair, 2 * n);
+    wipe(pair, sizeof pair);
+    if (!ok) return false;
+  }
+  return equal_bytes(rows, rows + n, n);
+}
+
+static bool tree_ticket(Signer *s, unsigned id) {
+  const Layout *l = &s->l;
+  /* Start FORS early on short trees. On tall trees start the longer XMSS
+   * tiles first so FORS jobs can fill gaps near the end of the epoch. */
+  if (l->shape->h <= 4)
+    id = 2 * (l->fors_jobs + l->xmss_jobs) - 1 - id;
+  if (!profiled_job(s, SIGN_TREES, id)) return false;
+  unsigned piece = id / 2;
+  unsigned slot = piece < l->fors_jobs ? 0 : 1 + (piece - l->fors_jobs) / l->xparts;
+  if (!slot) {
+    unsigned tree = piece / l->fparts;
+    if (atomic_fetch_sub_explicit(&s->fors_parts[tree], 1, memory_order_acq_rel) != 1)
+      return drain_ready(s);
+    if (!finish_fors_tree(s, tree)) return false;
+  }
+  if (atomic_fetch_sub_explicit(&s->parts[slot], 1, memory_order_acq_rel) == 1 &&
+      !reduce_slot(s, slot)) return false;
+  return drain_ready(s);
+}
+
 /* Poll only across a possible handoff. Idle workers park indefinitely.
  * Group hints to avoid reading the system clock for every atomic load. */
 #ifndef CLEVER_SLHDSA_SPIN_US
@@ -203,6 +313,67 @@ static uint64_t monotonic_ns(void) {
   struct timespec t;
   if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
   return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
+}
+
+/* On M5 Max the measured integer/SHA throughput ratio is about 0.165
+ * on Super and 0.26 on Performance cores. Migration can stale the hint. */
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_SHA2)
+static pthread_once_t cpu_once = PTHREAD_ONCE_INIT;
+static bool m5_max;
+static void detect_m5_max(void) {
+  char brand[128] = {0};
+  size_t size = sizeof brand;
+  m5_max = sysctlbyname("machdep.cpu.brand_string", brand, &size, NULL, 0) == 0
+        && strcmp(brand, "Apple M5 Max") == 0;
+}
+
+static bool core_prefers_x4(void) {
+  uint32x4_t a[8], b[8];
+  for (unsigned i = 0; i < 8; ++i) {
+    a[i] = vdupq_n_u32(1 + i);
+    b[i] = vdupq_n_u32(17 + i);
+  }
+  uint64_t start = monotonic_ns();
+  for (unsigned i = 0; i < 160; ++i) {
+    for (unsigned j = 0; j < 8; ++j) {
+      uint32x4_t old = a[j];
+      a[j] = vsha256hq_u32(old, b[j], b[j]);
+      b[j] = vsha256h2q_u32(b[j], old, old);
+    }
+  }
+  __asm__ volatile("" :: "m"(a), "m"(b) : "memory");
+  uint64_t middle = monotonic_ns();
+  uint64_t x0 = middle, x1 = middle + 1, x2 = middle + 2, x3 = middle + 3;
+  uint64_t x4 = middle + 4, x5 = middle + 5, x6 = middle + 6, x7 = middle + 7;
+  uint64_t x8 = middle + 8, x9 = middle + 9, x10 = middle + 10, x11 = middle + 11;
+#define PROBE_STEP(x) do {                        \
+    (x) ^= UINT64_C(0x9e3779b97f4a7c15);           \
+    (x) = ((x) >> 13) | ((x) << 51);              \
+    __asm__ volatile("" : "+r"(x));                \
+  } while (0)
+  for (unsigned i = 0; i < 320; ++i) {
+    PROBE_STEP(x0); PROBE_STEP(x1); PROBE_STEP(x2); PROBE_STEP(x3);
+    PROBE_STEP(x4); PROBE_STEP(x5); PROBE_STEP(x6); PROBE_STEP(x7);
+    PROBE_STEP(x8); PROBE_STEP(x9); PROBE_STEP(x10); PROBE_STEP(x11);
+  }
+#undef PROBE_STEP
+  uint64_t end = monotonic_ns();
+  return middle > start && end > middle &&
+         (double)(end - middle) * (160 * 16) > 0.21 * (middle - start) * (320 * 12);
+}
+#endif
+
+static void select_leaf_kernel(const Signer *s) {
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_SHA2)
+  static _Thread_local bool measured;
+  if (!measured && s->set >= 7 && s->l.xh >= 4) {
+    pthread_once(&cpu_once, detect_m5_max);
+    prefer_x4 = m5_max && core_prefers_x4();
+    measured = true;
+  }
+#else
+  (void)s;
+#endif
 }
 
 static void spin_until(const atomic_uint *word, unsigned value, bool equal) {
@@ -226,19 +397,18 @@ static void spin_until(const atomic_uint *word, unsigned value, bool equal) {
 
 /* Claim before touching the descriptor. Even a delayed CAS that finds the
  * same ticket count in a later batch acquires that batch's publication.
- * Each owned ticket pins the descriptor and its rows until completion.
- * Descending IDs start the expensive XMSS subtrees ahead of FORS. */
+ * Each owned ticket pins the descriptor and its rows until completion. */
 static bool claim_jobs(Signer *s) {
   unsigned left = atomic_load_explicit(&s->available, memory_order_relaxed);
   unsigned completed = 0;
-  bool expect_wots = false;
+  bool signing = false;
   while (left) {
     if (!atomic_compare_exchange_weak_explicit(&s->available, &left, left - 1,
                                                memory_order_acquire, memory_order_relaxed))
       continue;
-    expect_wots = s->batch == SIGN_TREES;
+    signing = s->batch == SIGN_TREES;
     ++completed;
-    if (!profiled_job(s, s->batch, left - 1)) {
+    if (!(signing ? tree_ticket(s, left - 1) : profiled_job(s, s->batch, left - 1))) {
       atomic_store_explicit(&s->failed, true, memory_order_relaxed);
       completed += atomic_exchange_explicit(&s->available, 0, memory_order_relaxed);
       break;
@@ -253,7 +423,7 @@ static bool claim_jobs(Signer *s) {
     pthread_cond_signal(&s->done);
     pthread_mutex_unlock(&s->pool);
   }
-  return expect_wots;
+  return signing;
 }
 
 static void *worker(void *arg) {
@@ -264,6 +434,7 @@ static void *worker(void *arg) {
 #ifdef CLEVER_SLHDSA_BENCH_PROFILE
   slh_bench_worker();
 #endif
+  select_leaf_kernel(s);
   unsigned seen = 1;
   for (;;) {
     unsigned gen = atomic_load_explicit(&s->generation, memory_order_acquire);
@@ -300,12 +471,9 @@ static void wake_workers(Signer *s) {
 
 static bool dispatch(Signer *s, enum Batch batch, unsigned jobs) {
   if (!s->started || jobs == 1) {
-    if (batch == SIGN_TREES || batch == SIGN_WOTS)
-      SLH_MARK(batch == SIGN_TREES ? SLH_PUBLISH1 : SLH_PUBLISH2);
+    atomic_store_explicit(&s->failed, false, memory_order_relaxed);
     for (unsigned i = jobs; i; --i)
-      if (!profiled_job(s, batch, i - 1)) return false;
-    if (batch == SIGN_TREES || batch == SIGN_WOTS)
-      SLH_MARK(batch == SIGN_TREES ? SLH_BARRIER1 : SLH_BARRIER2);
+      if (!(batch == SIGN_TREES ? tree_ticket(s, i - 1) : profiled_job(s, batch, i - 1))) return false;
     return true;
   }
 
@@ -313,16 +481,12 @@ static bool dispatch(Signer *s, enum Batch batch, unsigned jobs) {
   atomic_store_explicit(&s->failed, false, memory_order_relaxed);
   atomic_store_explicit(&s->unfinished, jobs, memory_order_relaxed);
   unsigned gen = atomic_load_explicit(&s->generation, memory_order_relaxed) + 1;
-  if (batch == SIGN_TREES || batch == SIGN_WOTS)
-    SLH_MARK(batch == SIGN_TREES ? SLH_PUBLISH1 : SLH_PUBLISH2);
   atomic_store_explicit(&s->available, jobs, memory_order_release);
   atomic_store(&s->generation, gen ? gen : 1);
   /* SC generation and registration: either a sleeper observes the new
    * generation before parking or the publisher observes its registration. */
   if (atomic_load(&s->sleepers)) wake_workers(s);
   claim_jobs(s);
-  if (batch == SIGN_TREES || batch == SIGN_WOTS)
-    SLH_MARK(batch == SIGN_TREES ? SLH_BARRIER1 : SLH_BARRIER2);
   spin_until(&s->unfinished, 0, true);
   if (atomic_load_explicit(&s->unfinished, memory_order_acquire)) {
     pthread_mutex_lock(&s->pool);
@@ -375,12 +539,12 @@ int clever_slhdsa_signer_new(Signer **out, uint8_t set, const uint8_t *sk, size_
   s->l = l;
   s->set = set;
   s->layers = (uint8_t)layers;
-  s->cache = s->data;
-  s->plan = s->cache + l.cache_bytes;
+  s->plan = s->data;
+  s->cache = s->plan + ((l.work_bytes + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE);
   s->fors = s->plan + PLAN_BYTES;
   s->xmss = s->fors + l.fors_bytes;
   s->inputs = s->xmss + l.xmss_bytes;
-  s->stage = s->inputs + l.inputs_bytes;
+  s->stage = s->inputs + l.inputs_bytes + l.shape->n;
   s->digest = s->stage + l.sig_bytes;
   s->diffs = s->digest + DIGEST_BYTES;
   memcpy(s->sk, sk, sk_len);
@@ -390,6 +554,10 @@ int clever_slhdsa_signer_new(Signer **out, uint8_t set, const uint8_t *sk, size_
   atomic_init(&s->sleepers, 0);
   atomic_init(&s->caller_waiting, false);
   atomic_init(&s->failed, false);
+  atomic_init(&s->ready, 0);
+  for (unsigned i = 0; i < l.shape->k; ++i) atomic_init(&s->fors_parts[i], 0);
+  for (unsigned i = 0; i <= l.shape->d; ++i) atomic_init(&s->parts[i], 0);
+  for (unsigned i = 0; i < l.shape->d; ++i) atomic_init(&s->verify_deps[i], 0);
 
   if (pthread_mutex_init(&s->request, NULL)) goto fail_alloc;
   if (pthread_mutex_init(&s->pool, NULL)) goto fail_request;
@@ -430,36 +598,42 @@ static bool sign_request(Signer *s, const uint8_t *msg, size_t msg_len, const ui
   const size_t n = l->shape->n;
   bool hedged = addrnd != NULL;
   if (!addrnd) addrnd = s->deterministic_rand;
-  uint8_t unused_input = 0, unused_sig = 0;
   const uint8_t *cache = s->layers ? s->cache : &empty_input;
   if (s->layers && !equal_bytes(cache, s->sk + 2 * n, 2 * n)) return false;
   if (!slhdsa_prepare(s->set, s->layers, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
                       addrnd, n, s->plan, PLAN_BYTES)) return false;
 
+  select_leaf_kernel(s);
+  const unsigned d = l->shape->d, fresh = d - s->layers;
+  memcpy(s->stage, s->plan + 4, n);
+  if (s->plan[2] != s->layers ||
+      !slhdsa_verify_prepare(s->set, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
+                             addrnd, n, s->plan, PLAN_BYTES, s->stage, l->sig_bytes, s->digest))
+    return false;
+  memset(s->diffs, 1, d + 1);
+  atomic_store_explicit(&s->ready, 0, memory_order_relaxed);
+  atomic_store_explicit(&s->parts[0], l->shape->k, memory_order_relaxed);
+  for (unsigned i = 0; i < l->shape->k; ++i)
+    atomic_store_explicit(&s->fors_parts[i], 2 * l->fparts, memory_order_relaxed);
+  for (unsigned i = 0; i < d; ++i) {
+    atomic_store_explicit(&s->parts[i + 1], 2 * l->xparts, memory_order_relaxed);
+    atomic_store_explicit(&s->verify_deps[i], 2, memory_order_relaxed);
+  }
+  for (unsigned slot = fresh + 1; slot <= d; ++slot)
+    if (!reduce_slot(s, slot)) return false;
+
   SLH_MARK(SLH_TREES_BEGIN);
   if (!dispatch(s, SIGN_TREES, 2 * (l->fors_jobs + l->xmss_jobs))) return false;
-  SLH_MARK(SLH_REDUCE_BEGIN);
-  if (!slhdsa_join_hardened(s->set, 0, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
-                            addrnd, n, s->plan, PLAN_BYTES, s->fors, l->fors_bytes,
-                            s->xmss, l->xmss_bytes, cache, l->cache_bytes, s->inputs,
-                            l->inputs_bytes, s->stage, l->sig_bytes, &unused_sig, 0)) return false;
-  SLH_MARK(SLH_WOTS_BEGIN);
-  if (!dispatch(s, SIGN_WOTS, l->wots_jobs)) return false;
   SLH_MARK(SLH_RELEASE_BEGIN);
-  bool ok;
-  if (!s->started) {
-    ok = slhdsa_join_hardened(s->set, 1, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
-                             addrnd, n, s->plan, PLAN_BYTES, &empty_input, 0, &empty_input, 0,
-                             &empty_input, 0, &unused_input, 0, s->stage, l->sig_bytes,
-                             sig, l->sig_bytes);
-  } else {
-    const unsigned slots = l->shape->d + 1;
-    memset(s->diffs, 1, slots);
-    ok = slhdsa_verify_prepare(s->set, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
-                               addrnd, n, s->plan, PLAN_BYTES, s->stage, l->sig_bytes, s->digest)
-      && dispatch(s, SIGN_VERIFY, slots)
-      && slhdsa_release(s->set, s->diffs, slots, s->stage, l->sig_bytes, sig, l->sig_bytes);
-  }
+  /* Rebind the frozen stage to the request at release as well as before
+   * the first tree. Each verify slot has a fail-closed, single-writer byte. */
+  uint8_t rebound[DIGEST_BYTES] = {0};
+  bool ok = s->plan[2] == s->layers
+         && slhdsa_verify_prepare(s->set, hedged, s->sk, 4 * n, msg, msg_len, ctx, ctx_len,
+                                  addrnd, n, s->plan, PLAN_BYTES, s->stage, l->sig_bytes, rebound)
+         && equal_bytes(rebound, s->digest, DIGEST_BYTES)
+         && slhdsa_release(s->set, s->diffs, d + 1, s->stage, l->sig_bytes, sig, l->sig_bytes);
+  wipe(rebound, sizeof rebound);
   SLH_MARK(SLH_RELEASE_END);
   return ok;
 }
