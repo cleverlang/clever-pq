@@ -593,6 +593,104 @@ private fun slhZenShaNiTail(
   }
 }
 
+// 8-block AVX-512 scheduled SHA-512 for single-message T_l / T_k on categories 3 and 5:
+// vectorize W[t] + K[t] across up to 8 consecutive blocks in Vec<U64, 8>, then run tight
+// scalar rounds reading each block's precomputed words from L1.
+@align(64)
+data Z512Sched8(val w: Array<Secret<U64>, 640>)
+
+@noabort(strict)
+private inline fun z512SchedRound(
+  a: Secret<U64>, b: Secret<U64>, c: Secret<U64>, d: Secret<U64>,
+  e: Secret<U64>, f: Secret<U64>, g: Secret<U64>, h: Secret<U64>,
+  wk: Secret<U64>
+): (Secret<U64>, Secret<U64>) {
+  val early = h +% wk
+  val s1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)
+  val ch = g ^ (e & (f ^ g))
+  val t1 = (early +% ch) +% s1
+  val s0 = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)
+  val maj = (a & (b | c)) | (b & c)
+  (((early +% d) +% ch) +% s1, (t1 +% maj) +% s0)
+}
+
+@noabort(strict)
+fun slhZenSha512T(
+  out: &mut Array<Secret<U8>, 32>, mid: &Array<Secret<U64>, 8>,
+  address: &Array<U8, 32>, left: &Slice<Secret<U8>>
+) {
+  if (!PQ_SLH_ZEN5) { return }
+  if (left.len > 2144u64) { return }
+  var buf: Array<Secret<U8>, 2304> = [0u8; 2304]
+  buf.sub(0, 22).copyFrom(address.sub(0, 22))
+  buf.sub(22, left.len).copyFrom(left)
+  val used = 22u64 +% left.len
+  if (used < 2304u64) { buf[used] = 0x80u8 }
+  val blocks = (used +% 144u64) / 128u64
+  if (blocks == 0u64) { return }
+  if (blocks > 18u64) { return }
+  val lastOff = (blocks -% 1u64) *% 128u64
+  if (lastOff <= 2176u64) {
+    buf.storeBe64(lastOff +% 120u64, (128u64 +% used) << 3)
+  }
+  var st: Array<Secret<U64>, 8> = [0u64; 8]
+  st.copyFrom(mid)
+  var sched = Z512Sched8([0u64; 640])
+  var cols: Array<Secret<U64>, 128> = [0u64; 128]
+  for (chunk in 0u64 until 3u64) {
+    val first = 8u64 * chunk
+    if (first >= blocks) { break }
+    val rem = blocks -% first
+    val take = if (rem < 8u64) { rem } else { 8u64 }
+    for (lane in 0u64 until 8u64) {
+      val b = first +% (if (lane < take) { lane } else { take -% 1u64 })
+      if (b < 18u64) {
+        val base = 128u64 *% b
+        for (i in 0u64 until 16u64) {
+          cols[8u64 * i + lane] = buf.loadBe64(base +% 8u64 * i)
+        }
+      }
+    }
+    var w: Array<Secret<Vec<U64, 8>>, 16> = [Vec<U64, 8>.splat(0u64); 16]
+    for (i in 0u64 until 16u64) {
+      val v = Vec<U64, 8>.load(cols, 8u64 * i)
+      w[i] = v
+      (v +% Vec<U64, 8>.splat(SLH_SHA512_K[i])).store(sched.w, 8u64 * i)
+    }
+    for (r in 16u64 until 80u64) {
+      val slot = r & 15u64
+      val wm2 = w[(r -% 2u64) & 15u64]
+      val wm7 = w[(r -% 7u64) & 15u64]
+      val wm15 = w[(r -% 15u64) & 15u64]
+      val s0 = rotr(wm15, 1) ^ rotr(wm15, 8) ^ (wm15 >> 7)
+      val s1 = rotr(wm2, 19) ^ rotr(wm2, 61) ^ (wm2 >> 6)
+      val nw = (w[slot] +% s0) +% (wm7 +% s1)
+      w[slot] = nw
+      (nw +% Vec<U64, 8>.splat(SLH_SHA512_K[r])).store(sched.w, 8u64 * r)
+    }
+    for (lane in 0u64 until take) {
+      if (lane < 8u64) {
+        var a = st[0]; var b = st[1]; var c = st[2]; var d = st[3]
+        var e = st[4]; var f = st[5]; var g = st[6]; var h = st[7]
+        for (r8 in 0u64 until 10u64) {
+          val base = 64u64 * r8 +% lane
+          val (e0, a0) = z512SchedRound(a, b, c, d, e, f, g, h, sched.w[base]); d = e0; h = a0
+          val (e1, a1) = z512SchedRound(h, a, b, c, d, e, f, g, sched.w[base +% 8u64]); c = e1; g = a1
+          val (e2, a2) = z512SchedRound(g, h, a, b, c, d, e, f, sched.w[base +% 16u64]); b = e2; f = a2
+          val (e3, a3) = z512SchedRound(f, g, h, a, b, c, d, e, sched.w[base +% 24u64]); a = e3; e = a3
+          val (e4, a4) = z512SchedRound(e, f, g, h, a, b, c, d, sched.w[base +% 32u64]); h = e4; d = a4
+          val (e5, a5) = z512SchedRound(d, e, f, g, h, a, b, c, sched.w[base +% 40u64]); g = e5; c = a5
+          val (e6, a6) = z512SchedRound(c, d, e, f, g, h, a, b, sched.w[base +% 48u64]); f = e6; b = a6
+          val (e7, a7) = z512SchedRound(b, c, d, e, f, g, h, a, sched.w[base +% 56u64]); e = e7; a = a7
+        }
+        st[0] = st[0] +% a; st[1] = st[1] +% b; st[2] = st[2] +% c; st[3] = st[3] +% d
+        st[4] = st[4] +% e; st[5] = st[5] +% f; st[6] = st[6] +% g; st[7] = st[7] +% h
+      }
+    }
+  }
+  Vec<U64, 4>.load(st, 0).storeBe(out, 0)
+}
+
 // Keep parallel authentication paths in hash-word order and gather each
 // sibling directly from the wire. The prefix can vary across lanes.
 module SlhZenSha512AuthPaths(N: U64) {
@@ -634,6 +732,61 @@ module SlhZenSha512AuthPaths(N: U64) {
     for (lane in 0u64 until 8u64) {
       for (w in 0u64 until WORDS) {
         nodes.storeBe64(32u64 * lane + 8u64 * w, value[8u64 * w + lane])
+      }
+    }
+  }
+
+  @noabort(strict)
+  fun walk16(nodes: &mut Array<Secret<U8>, 512>, indices: &Array<U32, 16>,
+    offsets: &Array<U64, 16>, sig: &Slice<Secret<U8>>, height: U32,
+    mid: &Array<Secret<U64>, 8>, p0: &Array<Secret<U64>, 80>, p1: &Array<Secret<U64>, 80>
+  ) {
+    val halfVal = if (N == 24u64) { 24u64 } else { 32u64 }
+    val halfChild = if (N == 24u64) { 48u64 } else { 64u64 }
+    var value: Array<Secret<U64>, 64> = [0u64; 64]
+    var children: Array<Secret<U64>, 128> = [0u64; 128]
+    var tail: Array<U64, 16> = [0u64; 16]
+    var index: Array<U32, 16> = [0u32; 16]
+    index.copyFrom(indices)
+    for (t in 0u64 until 2u64) {
+      val vBase = halfVal * t
+      for (lane in 0u64 until 8u64) {
+        val local = 8u64 * t + lane
+        for (w in 0u64 until WORDS) {
+          value[vBase + 8u64 * w + lane] = nodes.loadBe64(32u64 * local + 8u64 * w)
+        }
+      }
+    }
+    for (level in 0u32 until height) {
+      val h = (level +% 1u32).toU64()
+      for (t in 0u64 until 2u64) {
+        val vBase = halfVal * t
+        val cBase = halfChild * t
+        for (lane in 0u64 until 8u64) {
+          val local = 8u64 * t + lane
+          val off = offsets[local] +% h *% N
+          val side = (index[local] & 1u32).toU64() * WORDS
+          val other = WORDS - side
+          index[local] = index[local] >> 1
+          tail[local] = (h << 48) | (index[local].toU64() << 16)
+          if (off <= sig.len && N <= sig.len - off) {
+            for (w in 0u64 until WORDS) {
+              children[cBase + 8u64 * (side + w) + lane] = value[vBase + 8u64 * w + lane]
+              children[cBase + 8u64 * (other + w) + lane] = sig.sub(off, N).loadBe64(8u64 * w)
+            }
+          }
+        }
+      }
+      if (N == 24u64) { z512_h16_n24(value.sub(0, 48), mid, p0, p1, tail, children.sub(0, 96)) }
+      else { z512_h16_n32(value, mid, p0, p1, tail, children) }
+    }
+    for (t in 0u64 until 2u64) {
+      val vBase = halfVal * t
+      for (lane in 0u64 until 8u64) {
+        val local = 8u64 * t + lane
+        for (w in 0u64 until WORDS) {
+          nodes.storeBe64(32u64 * local + 8u64 * w, value[vBase + 8u64 * w + lane])
+        }
       }
     }
   }
@@ -716,6 +869,20 @@ fun slhZenForsFromSig(
   }
   for (group in 0u64 until (p.k +% width -% 1u64) / width) {
     val first = group *% width
+    if (!hash.shake && first +% 1u64 == p.k && n <= 32u64) {
+      val idx = (first.truncU32() << (p.a & 31u32)) +% slhForsIndex(digest, first, p.a)
+      val off = n +% first *% (1u64 +% p.a.toU64()) *% n
+      var leaf: Array<Secret<U8>, 32> = [0u8; 32]
+      var node: Array<Secret<U8>, 32> = [0u8; 32]
+      slhReadNode(leaf, sig, off, n)
+      slhTweak(node, hash, a.copy(indexOrStep = idx), leaf.sub(0, n), SLH_EMPTY_SEED.sub(0, 0))
+      slhRootFromAuth(node, sig, off +% n, hash, a, p.a, idx)
+      val dstOff = first *% n
+      if (dstOff <= 1120u64 && n <= 1120u64 - dstOff) {
+        roots.sub(dstOff, n).copyFrom(node.sub(0, n))
+      }
+      break
+    }
     var indices: Array<U32, 16> = [0u32; 16]
     var offsets: Array<U64, 16> = [0u64; 16]
     var nodes: Array<Secret<U8>, 512> = [0u8; 512]
@@ -736,14 +903,16 @@ fun slhZenForsFromSig(
     if (!hash.shake && n == 16u64) {
       slhZenVerifyFors256(nodes, indices, offsets, sig, p.a, hash.sha256, prefix256)
     } else if (!hash.shake && n == 24u64) {
-      SlhZenSha512Auth24.walk(nodes.sub(0, 256), indices.sub(0, 8), offsets.sub(0, 8), sig, p.a, hash.sha512, prefix512)
       if (first +% 8u64 < p.k) {
-        SlhZenSha512Auth24.walk(nodes.sub(256, 256), indices.sub(8, 8), offsets.sub(8, 8), sig, p.a, hash.sha512, prefix512)
+        SlhZenSha512Auth24.walk16(nodes, indices, offsets, sig, p.a, hash.sha512, prefix512, prefix512)
+      } else {
+        SlhZenSha512Auth24.walk(nodes.sub(0, 256), indices.sub(0, 8), offsets.sub(0, 8), sig, p.a, hash.sha512, prefix512)
       }
     } else if (!hash.shake) {
-      SlhZenSha512Auth32.walk(nodes.sub(0, 256), indices.sub(0, 8), offsets.sub(0, 8), sig, p.a, hash.sha512, prefix512)
       if (first +% 8u64 < p.k) {
-        SlhZenSha512Auth32.walk(nodes.sub(256, 256), indices.sub(8, 8), offsets.sub(8, 8), sig, p.a, hash.sha512, prefix512)
+        SlhZenSha512Auth32.walk16(nodes, indices, offsets, sig, p.a, hash.sha512, prefix512, prefix512)
+      } else {
+        SlhZenSha512Auth32.walk(nodes.sub(0, 256), indices.sub(0, 8), offsets.sub(0, 8), sig, p.a, hash.sha512, prefix512)
       }
     } else {
       for (level in 0u32 until p.a) {
@@ -888,12 +1057,84 @@ module SlhZenCandidate(N: U64) {
   // message and recovered WOTS endpoints are available.
   @noabort(strict)
   fun verifySha512Layers(
-    root: &Slice<Secret<U8>>, mid: &Array<Secret<U64>, 8>, sig: &Slice<Secret<U8>>,
+    root: &Slice<Secret<U8>>, hash: &SlhHash, mid: &Array<Secret<U64>, 8>, sig: &Slice<Secret<U8>>,
     inputs: &Array<Secret<U8>, 704>, addresses: &Array<SlhAddress, 22>,
     ends: &Array<Secret<U8>, ENDPOINT_BYTES>, layers: U64, first: U64, stride: U64, height: U32
   ): Secret<U8> {
     var diff: Secret<U8> = 0u8
-    for (group in 0u64 until (layers +% 7u64) / 8u64) {
+    var startLayer = 0u64
+    if (layers >= 16u64) {
+      var head: Array<U64, 16> = [0u64; 16]
+      var pPk: Array<Secret<U64>, 160> = [0u64; 160]
+      var pAuth0: Array<Secret<U64>, 80> = [0u64; 80]
+      var pAuth1: Array<Secret<U64>, 80> = [0u64; 80]
+      var offsets: Array<U64, 16> = [0u64; 16]
+      var indices: Array<U32, 16> = [0u32; 16]
+      var payload: Array<Secret<U64>, 4288> = [0u64; 4288]
+      var key: Array<Secret<U64>, 64> = [0u64; 64]
+      var nodes: Array<Secret<U8>, 512> = [0u8; 512]
+      val tail: Array<U64, 16> = [0u64; 16]
+      val halfPay = if (N == 24u64) { 1608u64 } else { 2144u64 }
+      val halfKey = if (N == 24u64) { 24u64 } else { 32u64 }
+      for (t in 0u64 until 2u64) {
+        var authHead: Array<U64, 16> = [0u64; 16]
+        for (lane in 0u64 until 8u64) {
+          val layer = 8u64 * t + lane
+          if (layer < MAX_LAYERS) {
+            val a = addresses[layer]
+            val adr0 = slhAdrscWord0(a.layer.truncU8(), a.tree)
+            head[lane] = adr0
+            head[8u64 + lane] = slhAdrscWord1(a.tree, SLH_WOTS_PK.truncU8(), a.keyPair, 0u32)
+            authHead[lane] = adr0
+            authHead[8u64 + lane] = slhAdrscWord1(a.tree, SLH_TREE.truncU8(), 0u32, 0u32)
+            offsets[layer] = first +% layer *% stride +% WOTS_BYTES -% N
+            indices[layer] = a.keyPair
+            for (w in 0u64 until WOTS_BYTES / 8u64) {
+              payload[halfPay * t + 8u64 * w + lane] = ends.loadBe64(layer * WOTS_BYTES + 8u64 * w)
+            }
+          }
+        }
+        z512_prefix8(pPk.sub(80u64 * t, 80), mid, head)
+        if (t == 0u64) { z512_prefix8(pAuth0, mid, authHead) }
+        else { z512_prefix8(pAuth1, mid, authHead) }
+      }
+      if (N == 24u64) { z512_t16_n24(key.sub(0, 48), mid, pPk, tail, payload.sub(0, 3216), CHAINS) }
+      else { z512_t16_n32(key, mid, pPk, tail, payload, CHAINS) }
+      for (t in 0u64 until 2u64) {
+        for (lane in 0u64 until 8u64) {
+          val layer = 8u64 * t + lane
+          for (w in 0u64 until N / 8u64) {
+            nodes.storeBe64(32u64 * layer + 8u64 * w, key[halfKey * t + 8u64 * w + lane])
+          }
+        }
+      }
+      if (N == 24u64) { SlhZenSha512Auth24.walk16(nodes, indices, offsets, sig, height, mid, pAuth0, pAuth1) }
+      else { SlhZenSha512Auth32.walk16(nodes, indices, offsets, sig, height, mid, pAuth0, pAuth1) }
+      for (layer in 0u64 until 16u64) {
+        var node: Array<Secret<U8>, 32> = [0u8; 32]
+        node.copyFrom(nodes.sub(32u64 * layer, 32))
+        if (layer + 1u64 < layers && layer < 21u64) {
+          diff = diff | slhNodeDiff(node, inputs.sub(32u64 * (layer + 1u64), N), N)
+        } else {
+          diff = diff | slhNodeDiff(node, root, N)
+        }
+      }
+      startLayer = 16u64
+    }
+    if (layers == startLayer + 1u64 && startLayer < MAX_LAYERS) {
+      val layer = startLayer
+      val a = addresses[layer]
+      val wotsPk = a.copy(kind = SLH_WOTS_PK)
+      val xmss = a.copy(kind = SLH_TREE, keyPair = 0u32)
+      var encoded: Array<U8, 32> = [0u8; 32]
+      slhAddressBytes(encoded, wotsPk, true)
+      var node: Array<Secret<U8>, 32> = [0u8; 32]
+      slhZenSha512T(node, mid, encoded, ends.sub(layer * WOTS_BYTES, WOTS_BYTES))
+      slhRootFromAuth(node, sig, first +% layer *% stride +% WOTS_BYTES, hash, xmss, height, a.keyPair)
+      diff = diff | slhNodeDiff(node, root, N)
+      return diff
+    }
+    for (group in 0u64 until (layers -% startLayer +% 7u64) / 8u64) {
       var head: Array<U64, 16> = [0u64; 16]
       var authHead: Array<U64, 16> = [0u64; 16]
       var offsets: Array<U64, 8> = [0u64; 8]
@@ -904,7 +1145,7 @@ module SlhZenCandidate(N: U64) {
       var nodes: Array<Secret<U8>, 256> = [0u8; 256]
       val tail: Array<U64, 8> = [0u64; 8]
       for (lane in 0u64 until 8u64) {
-        val layer = 8u64 *% group +% lane
+        val layer = startLayer +% 8u64 *% group +% lane
         if (layer < layers && layer < MAX_LAYERS) {
           val a = addresses[layer]
           val adr0 = slhAdrscWord0(a.layer.truncU8(), a.tree)
@@ -931,7 +1172,7 @@ module SlhZenCandidate(N: U64) {
       if (N == 24u64) { SlhZenSha512Auth24.walk(nodes, indices, offsets, sig, height, mid, prefix) }
       else { SlhZenSha512Auth32.walk(nodes, indices, offsets, sig, height, mid, prefix) }
       for (lane in 0u64 until 8u64) {
-        val layer = 8u64 *% group +% lane
+        val layer = startLayer +% 8u64 *% group +% lane
         if (layer < layers && layer < MAX_LAYERS) {
           var node: Array<Secret<U8>, 32> = [0u8; 32]
           node.copyFrom(nodes.sub(32u64 * lane, 32))
@@ -991,6 +1232,7 @@ module SlhZenCandidate(N: U64) {
       for (w in 0u64 until words) { Vec<U64, 8>.load(sponge.lanes, 8u64 * w).store(value, 8u64 * w) }
 
       for (level in 0u32 until height) {
+        var hSponge = ZShakeShort([0u64; 136])
         for (lane in 0u64 until 8u64) {
           val off = offsets[lane] +% level.toU64() *% N
           val side = (indices[lane] & 1u32).toU64() * words
@@ -999,22 +1241,21 @@ module SlhZenCandidate(N: U64) {
           addr[24u64 + lane] = slhShakeLane(level +% 1u32, indices[lane])
           if (off <= sig.len && N <= sig.len - off) {
             for (w in 0u64 until words) {
-              sponge.lanes[8u64 * (words + 4u64 + side + w) + lane] = value[8u64 * w + lane]
-              sponge.lanes[8u64 * (words + 4u64 + other + w) + lane] = sig.sub(off, N).loadLe64(8u64 * w)
+              hSponge.lanes[8u64 * (words + 4u64 + side + w) + lane] = value[8u64 * w + lane]
+              hSponge.lanes[8u64 * (words + 4u64 + other + w) + lane] = sig.sub(off, N).loadLe64(8u64 * w)
             }
           }
         }
-        for (w in 0u64 until words) { Vec<U64, 8>.splat(pk.loadLe64(8u64 * w)).store(sponge.lanes, 8u64 * w) }
-        Vec<U64, 8>.load(addr, 0).store(sponge.lanes, 8u64 * words)
-        Vec<U64, 8>.load(addr, 8).store(sponge.lanes, 8u64 * (words + 1u64))
-        Vec<U64, 8>.splat(slhShakeLane(SLH_TREE, 0u32)).store(sponge.lanes, 8u64 * (words + 2u64))
-        Vec<U64, 8>.load(addr, 24).store(sponge.lanes, 8u64 * (words + 3u64))
+        for (w in 0u64 until words) { Vec<U64, 8>.splat(pk.loadLe64(8u64 * w)).store(hSponge.lanes, 8u64 * w) }
+        Vec<U64, 8>.load(addr, 0).store(hSponge.lanes, 8u64 * words)
+        Vec<U64, 8>.load(addr, 8).store(hSponge.lanes, 8u64 * (words + 1u64))
+        Vec<U64, 8>.splat(slhShakeLane(SLH_TREE, 0u32)).store(hSponge.lanes, 8u64 * (words + 2u64))
+        Vec<U64, 8>.load(addr, 24).store(hSponge.lanes, 8u64 * (words + 3u64))
         val pad = 8u64 * (3u64 * words + 4u64)
-        sponge.lanes.sub(pad, 200u64 - pad).fill(0u64)
-        Vec<U64, 8>.splat(0x1fu64).store(sponge.lanes, pad)
-        (Vec<U64, 8>.load(sponge.lanes, 128) | Vec<U64, 8>.splat(0x8000000000000000u64)).store(sponge.lanes, 128)
-        keccakP1600x8(sponge.lanes)
-        for (w in 0u64 until words) { Vec<U64, 8>.load(sponge.lanes, 8u64 * w).store(value, 8u64 * w) }
+        Vec<U64, 8>.splat(0x1fu64).store(hSponge.lanes, pad)
+        (Vec<U64, 8>.load(hSponge.lanes, 128) | Vec<U64, 8>.splat(0x8000000000000000u64)).store(hSponge.lanes, 128)
+        keccakP1600x8Short(hSponge.lanes)
+        for (w in 0u64 until words) { Vec<U64, 8>.load(hSponge.lanes, 8u64 * w).store(value, 8u64 * w) }
       }
       for (lane in 0u64 until 8u64) {
         val layer = group *% 8u64 +% lane
@@ -1069,7 +1310,7 @@ module SlhZenCandidate(N: U64) {
     if (hash.shake) {
       diff = diff | verifyShakeLayers(root, hash.seed, sig, inputs, addresses, ends, layers, first, stride, p.hp)
     } else if (N != 16u64) {
-      diff = diff | verifySha512Layers(root, hash.sha512, sig, inputs, addresses, ends, layers, first, stride, p.hp)
+      diff = diff | verifySha512Layers(root, hash, hash.sha512, sig, inputs, addresses, ends, layers, first, stride, p.hp)
     } else {
       for (layer in 0u64 until MAX_LAYERS) {
         if (layer >= layers) { break }

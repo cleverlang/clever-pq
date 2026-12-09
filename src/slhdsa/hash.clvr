@@ -3,6 +3,7 @@ package pq
 import self.keccak.*
 import pq.tuning.PQ_SLH_WASM
 import pq.tuning.PQ_SLH_M5
+import pq.tuning.PQ_SLH_ZEN5
 
 const SLH_WOTS_HASH: U32 = 0
 const SLH_WOTS_PK: U32 = 1
@@ -121,6 +122,9 @@ fun slhTweak(
   } else if (PQ_SLH_M5 && (a.kind == SLH_FORS_ROOTS || a.kind == SLH_WOTS_PK)
       && right.len == 0u64 && left.len >= 106u64) {
     slhM5Sha512T(out, hash.sha512, address, left)
+  } else if (PQ_SLH_ZEN5 && (a.kind == SLH_FORS_ROOTS || a.kind == SLH_WOTS_PK)
+      && right.len == 0u64 && left.len >= 106u64 && left.len <= 2144u64) {
+    slhZenSha512T(out, hash.sha512, address, left)
   } else {
     var sha = slhSha512Init(hash.sha512, 128u128)
     var digest: Array<Secret<U8>, 64> = [0u8; 64]
