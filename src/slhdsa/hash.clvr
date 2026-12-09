@@ -2,6 +2,7 @@ package pq
 
 import self.keccak.*
 import pq.tuning.PQ_SLH_WASM
+import pq.tuning.PQ_SLH_M5
 
 const SLH_WOTS_HASH: U32 = 0
 const SLH_WOTS_PK: U32 = 1
@@ -117,6 +118,9 @@ fun slhTweak(
     slhSha256Update(sha, left)
     slhSha256Update(sha, right)
     slhSha256Final(sha, out)
+  } else if (PQ_SLH_M5 && (a.kind == SLH_FORS_ROOTS || a.kind == SLH_WOTS_PK)
+      && right.len == 0u64 && left.len >= 106u64) {
+    slhM5Sha512T(out, hash.sha512, address, left)
   } else {
     var sha = slhSha512Init(hash.sha512, 128u128)
     var digest: Array<Secret<U8>, 64> = [0u8; 64]
@@ -400,6 +404,10 @@ fun slhTweakBatch4(
   val n = hash.n
   if (n != 16u64 && n != 24u64 && n != 32u64) { return }
   if (hash.shake) {
+    if (PQ_SLH_M5 && three) {
+      slhM5ShakeTweak3(nodes, hash, a, right, pair)
+      return
+    }
     var s: Array<Secret<U64>, 100> = [0u64; 100]
     val words = n / 8u64
     slhShakePrefixBatch4(s, hash, a, words)
@@ -419,7 +427,11 @@ fun slhTweakBatch4(
     if (three) { slhKeccak3(s) } else { slhKeccak4(s) }
     slhShakeRead4(nodes, s)
   } else if (pair && n != 16u64) {
-    slhSha512Tweak4(nodes, hash, a, right, n)
+    if (PQ_SLH_M5 && a.keys[0] == a.keys[1] && a.keys[0] == a.keys[2] && a.keys[0] == a.keys[3]
+        && a.chains[0] == a.chains[1] && a.chains[0] == a.chains[2] && a.chains[0] == a.chains[3]) {
+      slhM5Sha512Parents4(nodes, hash, a, right)
+    }
+    else { slhSha512Tweak4(nodes, hash, a, right, n) }
   } else if (PQ_SLH_WASM) {
     var selected: Array<Secret<U8>, 32> = [0u8; 32]
     slhWasmSha256Tweak4(nodes, selected, hash, a, right, pair, false, 1u32, 4u32, 0u32)

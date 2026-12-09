@@ -1,5 +1,6 @@
 package pq
 
+import pq.tuning.PQ_SLH_M5
 import pq.tuning.PQ_SLH_ZEN5
 import pq.tuning.PQ_SLH_WASM
 
@@ -183,14 +184,15 @@ fun slhForsFromSig(
   if (PQ_SLH_ZEN5) {
     slhZenForsFromSig(roots, sig, hash, base, digest, p)
   } else {
-    for (group in 0u64 until (p.k +% 3u64) / 4u64) {
-      val first = 4u64 * group
+    val width = if (PQ_SLH_M5 && hash.shake) { 3u64 } else { 4u64 }
+    for (group in 0u64 until (p.k +% width -% 1u64) / width) {
+      val first = width *% group
       var indices: Array<U32, 4> = [0u32; 4]
       var offsets: Array<U64, 4> = [0u64; 4]
       var nodes: Array<Secret<U8>, 128> = [0u8; 128]
       for (lane in 0u64 until 4u64) {
         val tree = first +% lane
-        if (tree < p.k) {
+        if (lane < width && tree < p.k) {
           indices[lane] = (tree.truncU32() << (p.a & 31u32)) +% slhForsIndex(digest, tree, p.a)
           val off = n +% tree *% (1u64 + p.a.toU64()) *% n
           offsets[lane] = off
@@ -199,7 +201,7 @@ fun slhForsFromSig(
       }
       val keys: Array<U32, 4> = [base.keyPair; 4]
       val leaves = SlhBatchAddress(base, keys, [0u32; 4], indices)
-      val three = !PQ_SLH_WASM && p.k -% first == 3u64
+      val three = width == 3u64 || (!PQ_SLH_WASM && p.k -% first == 3u64)
       slhTweakBatch4(nodes, hash, leaves, SLH_EMPTY_BATCH, false, three)
       for (level in 0u32 until p.a) {
         var right: Array<Secret<U8>, 128> = [0u8; 128]
@@ -221,7 +223,7 @@ fun slhForsFromSig(
       for (lane in 0u64 until 4u64) {
         val tree = first +% lane
         val rootOff = tree *% n
-        if (tree < p.k && rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
+        if (lane < width && tree < p.k && rootOff <= 1120u64 && n <= 1120u64 - rootOff) {
           roots.sub(rootOff, n).copyFrom(nodes.sub(32u64 * lane, n))
         }
       }
