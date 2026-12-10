@@ -4,7 +4,7 @@ Current measurements of **clever-pq** against every competing library we could b
 
 **How to read the ratios.** Every ratio is a speed: **higher = faster**.
 
-- **SLH-DSA vs all libraries:** speed relative to the fastest **rust-pq** configuration, which is `1.00×`.
+- **SLH-DSA vs all libraries:** OpenSSL 1-thread median ÷ library median, so OpenSSL is `1.00×` (the multi-thread column is also relative to OpenSSL 1 thread).
 - **Everything else:** competitor time ÷ clever-pq time, so above `1.00×` means clever-pq is faster.
 
 **Contents**
@@ -43,93 +43,102 @@ Each geomean is competitor time ÷ clever-pq time over every operation the compe
 
 ## SLH-DSA (FIPS 205) vs all competing libraries
 
-SLH-DSA-SHA2-128s against 18 other implementations: 12 on AMD EPYC 9B45 (Zen 5) and 15 on Apple M5 Max. The method follows the `fastslhdsa` `bench/compare` harness: hedged signing, a 32-byte message, 3 interleaved rounds and pooled medians. **Speed = fastest rust-pq median ÷ library median**, so rust-pq is `1.00×` and a longer bar is faster.
+SLH-DSA-SHA2-128s against 18 other implementations: 12 on AMD EPYC 9B45 (Zen 5) and 15 on Apple M5 Max. The method follows the `fastslhdsa` `bench/compare` harness: hedged signing, a 32-byte message, 3 interleaved rounds and pooled medians. **Speed = OpenSSL 1-thread median ÷ library median**, so OpenSSL is `1.00×` and a longer bar is faster. OpenSSL has no multi-thread signer, so the multi-thread panel is also relative to OpenSSL 1 thread.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-zen5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s speed on AMD EPYC 9B45 (Zen 5) relative to rust-pq" src="docs/charts/slhdsa-speed-zen5-light.svg">
+  <img alt="SLH-DSA-SHA2-128s on AMD EPYC 9B45 (Zen 5): speed vs OpenSSL for clever-pq and 12 other implementations" src="docs/charts/slhdsa-speed-zen5-light.svg">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-m5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s speed on Apple M5 Max relative to rust-pq" src="docs/charts/slhdsa-speed-m5-light.svg">
+  <img alt="SLH-DSA-SHA2-128s on Apple M5 Max: speed vs OpenSSL for clever-pq and 15 other implementations" src="docs/charts/slhdsa-speed-m5-light.svg">
 </picture>
 
-**Fault-hardened vs no self-checks.** Only clever-pq and fastslhdsa sign **fault-hardened**. Before releasing a signature they compute the roots twice, compare them with PK.root and verify the finished signature, which roughly doubles signing time. To compare like with like against the unhardened libraries, each machine also has rows for a **benchmark-only clever-pq build without these self-checks**. fastslhdsa publishes the same kind of build. This build is never shipped: clever-pq's public API, bindings and `dist/` always sign fault-hardened, and there is no unhardened path. Removing the self-checks makes clever-pq's signing 1.86–2.08× faster in the same run. Every signature it produced was checked by the unmodified hardened clever-pq and by OpenSSL. KeyGen and Verify have no self-checks, so their rows are the shipped code.
-
-| | AMD EPYC 9B45 (Zen 5) | Apple M5 Max |
+| Speed vs OpenSSL 1 thread · median | AMD EPYC 9B45 (Zen 5) | Apple M5 Max |
 |---|---:|---:|
-| **Sign 1T, no self-checks** (clever-pq Signer, benchmark-only) | **1.77×** · 11.58 ms | **1.15×** · 23.24 ms |
-| **Sign multi-thread, no self-checks** (clever-pq Signer, benchmark-only) | **1.31×** · 2.55 ms (8T) | **1.34×** · 1.62 ms (16T) |
-| Sign 1T, fault-hardened clever-pq Signer | 0.88× · 23.18 ms (1.01× vs uncached rust-pq) | 0.60× · 44.48 ms (0.70× vs uncached rust-pq) |
-| Sign 1T, fault-hardened fastslhdsa Signer | 0.86× · 23.82 ms | 0.49× · 54.70 ms |
-| Verify 1T, clever-pq | **1.30×** · 27.1 µs (fastest) | 0.98× · 32.1 µs (rust-pq 31.6 µs) |
-| KeyGen 1T, clever-pq | **1.50×** · 2.02 ms (fastest) | **1.05×** · 3.96 ms (fastest) |
-| `1.00×` baseline (Sign 1T / Sign MT / Verify) | rust-pq top-tree cache 20.47 ms / rust-pq parallel top-tree cache 3.36 ms / rust-pq 35.3 µs | rust-pq top-tree cache 26.83 ms / rust-pq parallel 2.17 ms / rust-pq 31.6 µs |
+| **Sign 1T, fault-hardened clever-pq Signer** (shipped) | **4.83×** · 23.18 ms | **1.31×** · 44.48 ms |
+| **Sign multi-thread, fault-hardened clever-pq Signer** (shipped) | **21.9×** · 5.10 ms (8T) | **18.9×** · 3.09 ms (16T) |
+| Sign 1T, fault-hardened fastslhdsa Signer | 4.69× · 23.82 ms | 1.07× · 54.70 ms |
+| Sign 1T, clever-pq Signer, no self-checks (benchmark-only) | 9.66× · 11.58 ms | 2.51× · 23.24 ms |
+| Sign multi-thread, clever-pq Signer, no self-checks (benchmark-only) | 43.8× · 2.55 ms (8T) | 36.2× · 1.62 ms (16T) |
+| **Verify 1T, clever-pq** | **4.17×** · 27.1 µs | **1.84×** · 32.1 µs |
+| **KeyGen 1T, clever-pq** | **7.21×** · 2.02 ms | **1.93×** · 3.96 ms |
+| OpenSSL 1T (`1.00×`): Sign / Verify / KeyGen | 111.9 ms / 113 µs / 14.55 ms | 58.45 ms / 59.1 µs / 7.62 ms |
 
-- **The benchmark-only build leads.** Without self-checks, clever-pq signs faster than every library on both machines, against rust-pq's fastest cached and parallel modes. This includes fastslhdsa's own benchmark-only build on M5: 1.15× vs 1.00× at 1T, and 1.34× vs 1.17× at 16T.
-- **The shipped hardened build.** clever-pq is the fastest fault-hardened signer on both machines. On Zen 5 it matches uncached rust-pq (1.01×). The unhardened rust-pq is faster than the hardened clever-pq Signer in every configuration except uncached 1-thread signing on Zen 5. On M5, unhardened PyCryptodome is also faster at 1T.
+- **Shipped, fault-hardened:** clever-pq is the fastest fault-hardened signer on both machines, 1T and multi-thread. Some unhardened libraries are faster. On Zen 5 that is rust-pq with its top-tree cache at 1T and rust-pq parallel at 8T. On M5 it is rust-pq (cached and uncached) and PyCryptodome at 1T, and rust-pq parallel at 16T.
+- **KeyGen and Verify** have no self-checks, so those rows are the shipped code. clever-pq has the fastest KeyGen on both machines and the fastest Verify on Zen 5. On M5, rust-pq verifies slightly faster (31.6 vs 32.1 µs).
+- **Benchmark-only, no self-checks:** without the fault-hardening redundancy, clever-pq signs faster than every library on both machines. That includes rust-pq's cached and parallel modes and fastslhdsa's own benchmark-only build on M5 (2.17× at 1T, 31.6× at 16T).
 
-The no-self-checks rows come from a separate interleaved run on the same machine. In that run the hardened clever-pq builds re-measured within 0.1% of the times below on Zen 5, and 4–9% slower on M5, so the M5 no-self-checks speeds are conservative. Cells show the median, then speed vs the rust-pq baseline of that column. † marks SPHINCS+ round 3.1 code, which has the same cost structure as FIPS 205 but is not byte-compatible.
+> [!WARNING]
+> **Fault injection: unhardened SLH-DSA signing is unsafe for keys that matter.**
+> - In SLH-DSA, a single transient bit-flip during signing can leak secret key material that lets an attacker forge signatures on any message (the grafting-trees fault attack).
+> - rust-pq, OpenSSL, BoringSSL, RustCrypto, liboqs and every other library in these tables except clever-pq and fastslhdsa omit per-signature fault checks. So do the benchmark-only "no self-checks" builds.
+> - **Do not use unhardened SLH-DSA signing** in hardware wallets, HSMs, validator or sequencer keys, firmware or code signers, or for long-lived production keys.
+> - clever-pq's public API, bindings and `dist/` always sign fault-hardened. There is no unhardened public signing path.
+
+**Fault-hardened vs no self-checks.** Only clever-pq and fastslhdsa sign **fault-hardened**. Before releasing a signature they compute the roots twice, compare them with PK.root and verify the finished signature, which roughly doubles signing time. To compare like with like against the unhardened libraries, each machine also has rows for a **benchmark-only clever-pq build without these self-checks**. fastslhdsa publishes the same kind of build. This build is never shipped. Removing the self-checks makes clever-pq's signing 1.86–2.08× faster in the same run. Every signature it produced was checked by the unmodified hardened clever-pq and by OpenSSL.
+
+The no-self-checks rows come from a separate interleaved run on the same machine. In that run, the hardened clever-pq builds re-measured within 0.1% of the times below on Zen 5 and 4–9% slower on M5, so the M5 no-self-checks speeds are conservative. Each cell shows speed vs OpenSSL 1 thread, then the median. † marks SPHINCS+ round 3.1 code, which has the same cost structure as FIPS 205 but is not byte-compatible.
 
 ### AMD EPYC 9B45 (Zen 5)
 
-| Library | Hardened | Sign 1T | Sign 8T | Verify | KeyGen |
+| Library | Fault-hardened | Sign 1T | Sign 8T (vs OpenSSL 1T) | Verify 1T | KeyGen 1T |
 |---|:-:|---:|---:|---:|---:|
-| **clever-pq Signer, no self-checks (benchmark-only)** |  | **11.58 ms (1.77×)** | **2.55 ms (1.31×)** | — | — |
-| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **15.43 ms (1.33×)** | — | — | — |
-| rust-pq, top-tree cache |  | 20.47 ms (1.00×) | — | — | — |
-| **clever-pq Signer** | ✓ | **23.18 ms (0.88×)** | **5.10 ms (0.66×)** | — | — |
-| rust-pq |  | 23.47 ms (0.87×) | — | 35.3 µs (1.00×) | 3.02 ms (1.00×) |
-| fastslhdsa Signer | ✓ | 23.82 ms (0.86×) | 5.39 ms (0.62×) | — | — |
-| **clever-pq one-shot** | ✓ | **28.90 ms (0.71×)** | — | **27.1 µs (1.30×)** | **2.02 ms (1.50×)** |
-| fastslhdsa one-shot | ✓ | 31.43 ms (0.65×) | — | 28.4 µs (1.24×) | 2.05 ms (1.47×) |
-| Fluhrer parallel-sphincsplus |  | 48.56 ms (0.42×) | 8.60 ms (0.39×) | 81.6 µs (0.43×) | 6.42 ms (0.47×) |
-| conduition, root-tree cache |  | 52.11 ms (0.39×) | — | — | — |
-| conduition |  | 59.93 ms (0.34×) | — | 272 µs (0.13×) | 7.94 ms (0.38×) |
-| SPHINCS+ sha2-avx2 † |  | 99.52 ms (0.21×) | — | 154 µs (0.23×) | 13.15 ms (0.23×) |
-| OpenSSL |  | 111.9 ms (0.18×) | — | 113 µs (0.31×) | 14.55 ms (0.21×) |
-| PQClean avx2 † |  | 125.1 ms (0.16×) | — | 206 µs (0.17×) | 16.77 ms (0.18×) |
-| RustCrypto slh-dsa |  | 158.6 ms (0.13×) | — | 152 µs (0.23×) | 19.84 ms (0.15×) |
-| fips205 |  | 208.7 ms (0.10×) | — | 208 µs (0.17×) | 27.01 ms (0.11×) |
-| CIRCL |  | 252.0 ms (0.08×) | — | 242 µs (0.15×) | 33.09 ms (0.09×) |
-| liboqs |  | 313.1 ms (0.07×) | — | 314 µs (0.11×) | 41.08 ms (0.07×) |
-| slhdsa-c |  | 314.2 ms (0.07×) | — | 295 µs (0.12×) | 41.16 ms (0.07×) |
-| rust-pq parallel, top-tree cache |  | — | 3.36 ms (1.00×) | — | — |
-| rust-pq parallel |  | — | 3.99 ms (0.84×) | — | — |
-| conduition multithread |  | — | 32.86 ms (0.10×) | — | — |
+| **clever-pq Signer, no self-checks (benchmark-only)** |  | **9.66× · 11.58 ms** | **43.8× · 2.55 ms** | — | — |
+| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **7.25× · 15.43 ms** | — | — | — |
+| rust-pq, top-tree cache |  | 5.46× · 20.47 ms | — | — | — |
+| **clever-pq Signer** | ✓ | **4.83× · 23.18 ms** | **21.9× · 5.10 ms** | — | — |
+| rust-pq |  | 4.77× · 23.47 ms | — | 3.20× · 35.3 µs | 4.82× · 3.02 ms |
+| fastslhdsa Signer | ✓ | 4.69× · 23.82 ms | 20.8× · 5.39 ms | — | — |
+| **clever-pq one-shot** | ✓ | **3.87× · 28.90 ms** | — | **4.17× · 27.1 µs** | **7.21× · 2.02 ms** |
+| fastslhdsa one-shot | ✓ | 3.56× · 31.43 ms | — | 3.98× · 28.4 µs | 7.10× · 2.05 ms |
+| Fluhrer parallel-sphincsplus |  | 2.30× · 48.56 ms | 13.0× · 8.60 ms | 1.38× · 81.6 µs | 2.27× · 6.42 ms |
+| conduition, root-tree cache |  | 2.15× · 52.11 ms | — | — | — |
+| conduition |  | 1.87× · 59.93 ms | — | 0.42× · 272 µs | 1.83× · 7.94 ms |
+| SPHINCS+ sha2-avx2 † |  | 1.12× · 99.52 ms | — | 0.74× · 154 µs | 1.11× · 13.15 ms |
+| OpenSSL |  | 1.00× · 111.9 ms | — | 1.00× · 113 µs | 1.00× · 14.55 ms |
+| PQClean avx2 † |  | 0.89× · 125.1 ms | — | 0.55× · 206 µs | 0.87× · 16.77 ms |
+| RustCrypto slh-dsa |  | 0.71× · 158.6 ms | — | 0.74× · 152 µs | 0.73× · 19.84 ms |
+| fips205 |  | 0.54× · 208.7 ms | — | 0.54× · 208 µs | 0.54× · 27.01 ms |
+| CIRCL |  | 0.44× · 252.0 ms | — | 0.47× · 242 µs | 0.44× · 33.09 ms |
+| liboqs |  | 0.36× · 313.1 ms | — | 0.36× · 314 µs | 0.35× · 41.08 ms |
+| slhdsa-c |  | 0.36× · 314.2 ms | — | 0.38× · 295 µs | 0.35× · 41.16 ms |
+| rust-pq parallel, top-tree cache |  | — | 33.3× · 3.36 ms | — | — |
+| rust-pq parallel |  | — | 28.0× · 3.99 ms | — | — |
+| conduition multithread |  | — | 3.40× · 32.86 ms | — | — |
 
 ### Apple M5 Max
 
-| Library | Hardened | Sign 1T | Sign 16T | Verify | KeyGen |
+| Library | Fault-hardened | Sign 1T | Sign 16T (vs OpenSSL 1T) | Verify 1T | KeyGen 1T |
 |---|:-:|---:|---:|---:|---:|
-| **clever-pq Signer, no self-checks (benchmark-only)** |  | **23.24 ms (1.15×)** | **1.62 ms (1.34×)** | — | — |
-| rust-pq, top-tree cache |  | 26.83 ms (1.00×) | — | — | — |
-| fastslhdsa Signer, no self-checks (benchmark-only) |  | 26.95 ms (1.00×) | 1.85 ms (1.17×) | — | — |
-| rust-pq |  | 31.01 ms (0.87×) | — | 31.6 µs (1.00×) | 4.14 ms (1.00×) |
-| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **32.12 ms (0.84×)** | — | — | — |
-| fastslhdsa one-shot, no self-checks (benchmark-only) |  | 36.46 ms (0.74×) | — | — | — |
-| PyCryptodome |  | 40.56 ms (0.66×) | — | 457 µs (0.07×) | 5.22 ms (0.79×) |
-| **clever-pq Signer** | ✓ | **44.48 ms (0.60×)** | **3.09 ms (0.70×)** | — | — |
-| RustCrypto slh-dsa |  | 53.27 ms (0.50×) | — | 54.2 µs (0.58×) | 7.04 ms (0.59×) |
-| fastslhdsa Signer | ✓ | 54.70 ms (0.49×) | 3.64 ms (0.60×) | — | — |
-| BoringSSL |  | 56.68 ms (0.47×) | — | 53.7 µs (0.59×) | 7.39 ms (0.56×) |
-| **clever-pq one-shot** | ✓ | **57.62 ms (0.47×)** | — | **32.1 µs (0.98×)** | **3.96 ms (1.05×)** |
-| OpenSSL |  | 58.45 ms (0.46×) | — | 59.1 µs (0.53×) | 7.62 ms (0.54×) |
-| fastslhdsa one-shot | ✓ | 72.20 ms (0.37×) | — | 38.5 µs (0.82×) | 4.69 ms (0.88×) |
-| wolfSSL |  | 77.36 ms (0.35×) | — | 76.2 µs (0.41×) | 10.29 ms (0.40×) |
-| conduition, root-tree cache |  | 97.98 ms (0.27×) | — | — | — |
-| Botan |  | 105.4 ms (0.25×) | — | 112 µs (0.28×) | 13.85 ms (0.30×) |
-| CIRCL |  | 105.7 ms (0.25×) | — | 105 µs (0.30×) | 13.66 ms (0.30×) |
-| conduition |  | 113.4 ms (0.24×) | — | 230 µs (0.14×) | 14.95 ms (0.28×) |
-| slhdsa-c |  | 232.1 ms (0.12×) | — | 239 µs (0.13×) | 30.07 ms (0.14×) |
-| liboqs |  | 235.3 ms (0.11×) | — | 237 µs (0.13×) | 30.75 ms (0.13×) |
-| SPHINCS+ ref † |  | 283.5 ms (0.09×) | — | 278 µs (0.11×) | 36.93 ms (0.11×) |
-| PQClean clean † |  | 291.9 ms (0.09×) | — | 294 µs (0.11×) | 39.04 ms (0.11×) |
-| fips205 |  | 508.1 ms (0.05×) | — | 487 µs (0.06×) | 65.88 ms (0.06×) |
-| rust-pq parallel |  | — | 2.17 ms (1.00×) | — | — |
-| rust-pq parallel, top-tree cache |  | — | 2.31 ms (0.94×) | — | — |
-| conduition multithread |  | — | 61.82 ms (0.04×) | — | — |
+| **clever-pq Signer, no self-checks (benchmark-only)** |  | **2.51× · 23.24 ms** | **36.2× · 1.62 ms** | — | — |
+| rust-pq, top-tree cache |  | 2.18× · 26.83 ms | — | — | — |
+| fastslhdsa Signer, no self-checks (benchmark-only) |  | 2.17× · 26.95 ms | 31.6× · 1.85 ms | — | — |
+| rust-pq |  | 1.88× · 31.01 ms | — | 1.87× · 31.6 µs | 1.84× · 4.14 ms |
+| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **1.82× · 32.12 ms** | — | — | — |
+| fastslhdsa one-shot, no self-checks (benchmark-only) |  | 1.60× · 36.46 ms | — | — | — |
+| PyCryptodome |  | 1.44× · 40.56 ms | — | 0.13× · 457 µs | 1.46× · 5.22 ms |
+| **clever-pq Signer** | ✓ | **1.31× · 44.48 ms** | **18.9× · 3.09 ms** | — | — |
+| RustCrypto slh-dsa |  | 1.10× · 53.27 ms | — | 1.09× · 54.2 µs | 1.08× · 7.04 ms |
+| fastslhdsa Signer | ✓ | 1.07× · 54.70 ms | 16.1× · 3.64 ms | — | — |
+| BoringSSL |  | 1.03× · 56.68 ms | — | 1.10× · 53.7 µs | 1.03× · 7.39 ms |
+| **clever-pq one-shot** | ✓ | **1.01× · 57.62 ms** | — | **1.84× · 32.1 µs** | **1.93× · 3.96 ms** |
+| OpenSSL |  | 1.00× · 58.45 ms | — | 1.00× · 59.1 µs | 1.00× · 7.62 ms |
+| fastslhdsa one-shot | ✓ | 0.81× · 72.20 ms | — | 1.54× · 38.5 µs | 1.63× · 4.69 ms |
+| wolfSSL |  | 0.76× · 77.36 ms | — | 0.78× · 76.2 µs | 0.74× · 10.29 ms |
+| conduition, root-tree cache |  | 0.60× · 97.98 ms | — | — | — |
+| Botan |  | 0.55× · 105.4 ms | — | 0.53× · 112 µs | 0.55× · 13.85 ms |
+| CIRCL |  | 0.55× · 105.7 ms | — | 0.56× · 105 µs | 0.56× · 13.66 ms |
+| conduition |  | 0.52× · 113.4 ms | — | 0.26× · 230 µs | 0.51× · 14.95 ms |
+| slhdsa-c |  | 0.25× · 232.1 ms | — | 0.25× · 239 µs | 0.25× · 30.07 ms |
+| liboqs |  | 0.25× · 235.3 ms | — | 0.25× · 237 µs | 0.25× · 30.75 ms |
+| SPHINCS+ ref † |  | 0.21× · 283.5 ms | — | 0.21× · 278 µs | 0.21× · 36.93 ms |
+| PQClean clean † |  | 0.20× · 291.9 ms | — | 0.20× · 294 µs | 0.20× · 39.04 ms |
+| fips205 |  | 0.12× · 508.1 ms | — | 0.12× · 487 µs | 0.12× · 65.88 ms |
+| rust-pq parallel |  | — | 26.9× · 2.17 ms | — | — |
+| rust-pq parallel, top-tree cache |  | — | 25.3× · 2.31 ms | — | — |
+| conduition multithread |  | — | 0.95× · 61.82 ms | — | — |
 
 Structured results with min / p10 / p90, per-library build flags and cross-verification: [Zen 5 JSON](bench/results/slhdsa-compare-zen5.json) · [M5 Max JSON](bench/results/slhdsa-compare-m5.json) · [no-self-checks JSON](bench/results/slhdsa-unhardened-bench.json) (includes the exact patches).
 

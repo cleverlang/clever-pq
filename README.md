@@ -8,35 +8,34 @@ Fast, zero-allocation, formally verified **NIST post-quantum cryptography** writ
 
 ## Benchmarks
 
-Longer bar = faster. Interactive charts: **[cleverlang.org/pq](https://cleverlang.org/pq)** · full tables and raw logs: **[BENCHMARKS.md](BENCHMARKS.md)**.
+Higher / longer bar = faster. Interactive charts: **[cleverlang.org/pq](https://cleverlang.org/pq)** · full tables and raw logs: **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/geomean-overview-dark.svg">
   <img alt="clever-pq geomean speedup across ML-KEM, ML-DSA and SLH-DSA" src="docs/charts/geomean-overview-light.svg">
 </picture>
 
-Geomean speedup of shipped clever-pq over every measured operation (M5 Max, Zen 5, WebAssembly).
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-zen5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s speed on AMD EPYC 9B45 (Zen 5) relative to rust-pq" src="docs/charts/slhdsa-speed-zen5-light.svg">
+  <img alt="SLH-DSA-SHA2-128s on AMD EPYC 9B45 (Zen 5): speed vs OpenSSL for clever-pq and 12 other implementations" src="docs/charts/slhdsa-speed-zen5-light.svg">
 </picture>
 
-SLH-DSA-SHA2-128s on Zen 5 vs 12 libraries (rust-pq = 1.00×). The top Sign bars are a benchmark-only build without self-checks, for a like-for-like comparison with unhardened libraries; the public API always signs fault-hardened.
+SLH-DSA-SHA2-128s on Zen 5, OpenSSL 1 thread = 1.00×. Shipped, fault-hardened clever-pq Signer: **4.83×** (1 thread), **21.9×** (8 threads). Benchmark-only no-self-checks build: 9.66× / 43.8×. Verify **4.17×**, KeyGen **7.21×**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-m5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s speed on Apple M5 Max relative to rust-pq" src="docs/charts/slhdsa-speed-m5-light.svg">
+  <img alt="SLH-DSA-SHA2-128s on Apple M5 Max: speed vs OpenSSL for clever-pq and 15 other implementations" src="docs/charts/slhdsa-speed-m5-light.svg">
 </picture>
 
-SLH-DSA-SHA2-128s on M5 Max vs 15 libraries (rust-pq = 1.00×). Same benchmark-only note; the shipped hardened Signer is the fastest fault-hardened signer.
+Same on M5 Max. Hardened Signer: **1.31×** (1 thread), **18.9×** (16 threads). No-self-checks build: 2.51× / 36.2×. Verify **1.84×**, KeyGen **1.93×**.
+
+> [!WARNING]
+> **Unhardened SLH-DSA signing is unsafe for keys that matter.** In SLH-DSA, a single transient bit-flip during signing can leak secret key material that lets an attacker forge signatures (the grafting-trees fault attack). rust-pq, OpenSSL, BoringSSL, RustCrypto, liboqs and the other grey libraries in these charts skip per-signature fault checks, and so do the amber benchmark-only "no self-checks" builds. **Do not use unhardened SLH-DSA signing** in hardware wallets, HSMs, validator or sequencer keys, firmware or code signers, or for long-lived production keys. clever-pq's public API, bindings and `dist/` always sign fault-hardened. There is no unhardened public signing path.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/charts/mlkem-mldsa-dark.svg">
   <img alt="ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux" src="docs/charts/mlkem-mldsa-light.svg">
 </picture>
-
-ML-KEM and ML-DSA per parameter set vs OpenSSL, liboqs, RustCrypto and libcrux.
 
 ## Install
 
