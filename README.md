@@ -1,171 +1,185 @@
 # clever-pq
 
-Formally verified, compiler-enforced constant-time **NIST Post-Quantum Cryptography Suite** written in standalone [Clever](../cleverlang) with zero external Clever dependencies, zero heap allocation, and drop-in single-file C + WebAssembly outputs:
+Fast, zero-allocation, formally verified **NIST Post-Quantum Cryptography** (ML-KEM, ML-DSA, SLH-DSA) written in Clever and distributed as a single zero-dependency C file + prebuilt WebAssembly, with bindings for C, C++, Rust, Python, Go, Node.js/browsers/Deno/Bun, Zig, Swift, Ruby, Java/Kotlin, and C#/.NET.
 
-- **NIST FIPS 203 (ML-KEM)**: `ML-KEM-768` & `ML-KEM-1024` (`KeyGen_internal`, `Encaps_internal`, `Decaps` with constant-time implicit rejection, §7.2 `check_ek`, §7.3 `check_dk`).
-- **NIST FIPS 204 (ML-DSA / Dilithium)**: `ML-DSA-44`, `ML-DSA-65`, & `ML-DSA-87` (`KeyGen_internal`, `Sign_internal`, pure `Sign` with context, `Sign_mu`, `Verify_internal`, pure `Verify` with context, `Verify_mu`).
-- **NIST FIPS 205 (SLH-DSA)** covers all 12 SHA2 and SHAKE parameter sets, with pure, pre-hash, and internal signing hardened by default. The C Signer also supports parallel signing and caching.
-- **NIST FIPS 202 (SHA-3 / SHAKE)** uses single-state and batched Keccak-f[1600], with AVX-512 on Zen 5 and Arm SHA-3 instructions on Apple Silicon. Public and secret state labels are preserved throughout each permutation.
+- **Complete NIST PQC suite:** FIPS 203 **ML-KEM-768/1024**, FIPS 204 **ML-DSA-44/65/87**, and FIPS 205 **SLH-DSA** (all 12 SHA-2 and SHAKE sets, pure + HashSLH-DSA, hedged + deterministic, plus a multi-threaded cached `Signer`).
+- **Zero toolchain overhead:** every binding compiles [`dist/clever_pq.c`](dist/clever_pq.c) with your system C compiler (or runs [`dist/clever_pq.llvm.wasm`](dist/clever_pq.llvm.wasm)). No CleverLang or Zig required.
+- **Verified & constant-time:** 140/140 `@noabort(strict)` exports, `0 unsafe`, 0 trap sites, compiler-enforced `Secret<..>` constant-time types, 542 Lean 4 theorems + 54 kernel BV laws, fault-hardened SLH-DSA signing by default, and full NIST ACVP + ASan/UBSan differential fuzzing ([proofs/](proofs/), [tests/run.sh](tests/run.sh)).
 
-## Guarantees
+## Benchmarks
 
-- **100% `@noabort(strict)`, 0 `unsafe`, 0 trap sites.** All 140 exported functions are proven `@noabort(strict)` (`tests/noabort.expect`) under `CLEVER_TV=strict`: no bounds, overflow, shift, division, or unwrap trap, no recursion, and zero heap allocation. `tools/sites.py` reports **0 trap sites** on both C and Wasm targets; `dist/clever_pq.c` contains **0 `__builtin_trap`** instructions; `tools/wasm_traps.py` confirms **0 reachable trap checks** in both `dist/clever_pq.wasm` (verified direct emitter) and `dist/clever_pq.llvm.wasm` (LLVM SIMD128).
-- **Compiler-enforced `Secret<..>` constant-time types.** Every secret seed, key, noise polynomial, masking vector, intermediate commitment, decrypted message, and re-encrypted ciphertext is typed `Secret<..>`. `clever secrets` enforces no secret-dependent branch, address, index, division, or trap. The release gate pins every `declassify` site in `tests/declassify.expect`, including the SLH-DSA signing and verification release points.
-- **Formal Lean 4 + Clever kernel proofs (0 `sorry`, 0 custom axioms).**
-  - **542 standalone Lean 4 (`v4.34.0`) hand-written kernel theorems** (2,648 audited declarations across 11 modules) in `proofs/`, verified by module-level `PqProofs/Audit.lean` (`Lean.collectAxioms`, checking public and private declarations alike) with 0 `sorry`, 0 `axiom`, 0 `admit`, 0 `native_decide`:
-    - **ML-KEM & ML-DSA (207 theorems)** (`MlKemArith.lean`, `MlDsaArith.lean`, `MlDsaRounding.lean`, `BitPacking.lean`): `q = 3329` & `q = 8380417` Montgomery/Barrett/Shoup bounds, full 7-layer/8-layer 256-coeff `INTT(NTT(f)) = f mod q`, FIPS 204 `Power2Round`/`Decompose`/`UseHint(MakeHint)`, and exact bit-packing bijections.
-    - **SLH-DSA FIPS 205 (335 theorems)** (`SlhDsaParams.lean`, `SlhDsaAddress.lean`, `SlhDsaEncoding.lean`, `SlhDsaWots.lean`, `SlhDsaTrees.lean`, `SlhDsaFors.lean`, `SlhDsaSign.lean`): all 12 Table 2 parameter sets, 32-byte/22-byte ADRS encoding, live 4-lane WOTS+ scheduler termination (`count <= 67` ticks) and Alg 6/7/8 equivalence, live tiled treehash (`tileHeight = min(h, 5)`, `low = tileHeight - 2`) & heap-cache derivation, FORS Alg 14–17, HT & pure/pre-hash `M'` domain-separation injectivity (Alg 18–25), and hardened release soundness (`hardened_release_sound`, `join_release_sound`).
-  - **54 Clever kernel `proof by bv` laws** in `src/` (13 covering Keccak, ML-KEM, and ML-DSA; **41 binding SLH-DSA laws** covering scalar SHA ops, ADRS projections, index masks, WOTS+ checksum digits, and padding).
-- **Byte-for-byte NIST ACVP compliance + ASan/UBSan differential fuzzing + fault testing.**
-  - **640 official NIST ACVP FIPS 203 & 204 vectors** (**1,085/1,085 assertions**) and **36 official NIST ACVP FIPS 205 SLH-DSA suites** (**2,784/2,784 native C assertions**, **1,248/1,248 WebAssembly assertions** on both Wasm builds) pass byte-for-byte under `-O3 -mcpu=native`, `-O1 -fsanitize=address,undefined`, and Node `--no-maglev`.
-  - Differential fuzzing under ASan/UBSan (`tests/c/fuzz_diff.c`, `tests/c/fuzz_slhdsa.c`) verifies ML-KEM, ML-DSA, and all 12 SLH-DSA sets (pure, all 12 pre-hash OIDs, tamper rejection) against OpenSSL 4.1.0, `liboqs 0.16.0`, RustCrypto (`ml-kem 0.3.4`, `ml-dsa 0.1.2`), Cryspen `libcrux-ml-kem 0.0.11`, and `fastslhdsa 0.1.0`. Real-kernel fault-injection tests (`tests/c/test_slhdsa_fault.c`) and an assembly twin gate (`tools/check_slhdsa_twins.py`) verify fault detection and zero-fill across `f`, `s`, and parallel release paths.
+Paired alternating rounds with byte-for-byte pre-verification before timing; ratios `> 1.00×` favor `clever-pq` (`competitor / clever-pq`). Full tables, methodology, Wasm numbers, and raw logs are in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
-## SLH-DSA (FIPS 205) vs `fastslhdsa 0.1.0` (hardened vs hardened, 5 paired rounds)
+### SLH-DSA (FIPS 205) vs `fastslhdsa 0.1.0`
 
-Measured against unified `dist/clever_pq.{c,wasm,llvm.wasm}` across all 12 parameter sets (36 operations per target). [Full SLH-DSA tables, Zen 5, parallel Signer, and raw logs](BENCHMARKS.md#nist-fips-205-slh-dsa-vs-fastslhdsa-010).
+Hardened vs hardened across all 12 parameter sets (36 operations per target, 5 paired rounds):
 
 | Target | Wins / Ties / Losses | Speedup Range | Geomean |
 |---|---:|---:|---:|
-| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | **36 / 0 / 0** | **1.14× – 1.64×** (up to **1.53×** 1-shot Sign) | **1.334×** |
-| **Apple M5 Max Multi-Thread Signer (144 configs, T=1..16, L=0..2)** | **139 W / 5 P / 0 L** | `128f` 16T **0.285 ms (1.14×)**, `128s` 16T **3.08 ms (1.18×)**, `shake_256s` 16T **1.40×** | — |
-| **WebAssembly Direct Verified Emitter (`--direct`, 0 LLVM)** | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
-| **WebAssembly LLVM SIMD128 (`907 KB`, Node `--no-maglev`)** | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
-| **AMD EPYC 9B45 Zen 5 (`clevergcp`, `-O3 -march=native`)** | **36 / 0 / 0** (rev) · **36 / 0 / 0** (std) | **1.02× – 1.19×** (rev, 36/36 wins on both link orders; up to **1.18×** 1-shot Sign) | **1.093×** (rev) / **1.092×** (std) |
+| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | **36 / 0 / 0** | **1.14× – 1.64×** | **1.334×** |
+| **Apple M5 Max Multi-Thread Signer** (144 configs, T=1..16, L=0..2) | **139 W / 5 P / 0 L** | `128f` 16T **0.285 vs 0.322 ms** · `128s` 16T **3.08 vs 3.61 ms** | — |
+| **AMD EPYC 9B45 Zen 5 (1T, `-O3 -march=native`)** | **36 / 0 / 0** (both link orders) | **1.02× – 1.19×** | **1.093×** |
+| **WebAssembly Direct Emitter (`--direct`, 0 LLVM)** | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
+| **WebAssembly LLVM SIMD128 (`907 KB`)** | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
 
-## Apple M5 Max baseline (`2c87cbe`, `-O3 -mcpu=native`, 11 paired rounds)
+Selected parameter sets (1T hardened vs `fastslhdsa 0.1.0` signer; [all 12 sets in BENCHMARKS.md](BENCHMARKS.md#nist-fips-205-slh-dsa-vs-fastslhdsa-010)):
 
-**51 wins, 0 ties, 0 losses** across all 15 operations against the four tested competitors. [Current Zen 5 and M5 Max measurements, methodology, and raw logs](BENCHMARKS.md).
+| Parameter Set | Apple M5 Max — Sign / Verify | AMD EPYC Zen 5 — Sign / Verify |
+|---|---:|---:|
+| **SLH-DSA-SHA2-128s** | **55.21 vs 65.37 ms (1.19×)** / **33.3 vs 39.6 µs (1.19×)** | **28.88 vs 29.73 ms (1.03×)** / **27.4 vs 28.4 µs (1.04×)** |
+| **SLH-DSA-SHA2-128f** | **3.01 vs 3.56 ms (1.18×)** / **92.9 vs 114.1 µs (1.23×)** | **1.73 vs 1.99 ms (1.15×)** / **74.3 vs 78.6 µs (1.06×)** |
+| **SLH-DSA-SHA2-256s** | **108.5 vs 148.2 ms (1.36×)** / **87.7 vs 112.2 µs (1.28×)** | **60.88 vs 70.55 ms (1.16×)** / **80.6 vs 91.5 µs (1.14×)** |
+| **SLH-DSA-SHAKE-128s** | **212.7 vs 302.4 ms (1.43×)** / **119.4 vs 190.8 µs (1.60×)** | **94.54 vs 103.16 ms (1.09×)** / **77.5 vs 88.7 µs (1.14×)** |
+| **SLH-DSA-SHAKE-128f** | **12.01 vs 16.57 ms (1.38×)** / **337.3 vs 552.9 µs (1.64×)** | **5.21 vs 5.67 ms (1.09×)** / **200.9 vs 239.1 µs (1.19×)** |
+| **SLH-DSA-SHAKE-256f** | **37.53 vs 51.56 ms (1.37×)** / **514.8 vs 818.2 µs (1.59×)** | **16.49 vs 17.36 ms (1.05×)** / **313.2 vs 350.4 µs (1.12×)** |
 
-| Suite | Operation order | Native latency (µs) |
-|---|---|---:|
-| ML-KEM-768 | KeyGen / Encaps / Decaps | **4.87 / 5.46 / 6.25** |
-| ML-KEM-1024 | KeyGen / Encaps / Decaps | **7.63 / 8.48 / 9.65** |
-| ML-DSA-44 | KeyGen / Sign / Verify | **12.74 / 41.29 / 11.84** |
-| ML-DSA-65 | KeyGen / Sign / Verify | **28.21 / 62.23 / 17.53** |
-| ML-DSA-87 | KeyGen / Sign / Verify | **31.74 / 74.16 / 29.17** |
+### ML-KEM (FIPS 203) vs OpenSSL, liboqs, RustCrypto & libcrux
 
-## Install & Use Everywhere (Zero CleverLang Dependency)
+15 paired rounds, median latency in µs ([M5 Max log](bench/results/native-m5-15r.txt), [Zen 5 log](bench/results/native-zen5-15r.txt)):
 
-Every language binding compiles directly from the single-file C amalgamation [`dist/clever_pq.c`](dist/clever_pq.c) (GCC or Clang; on Windows use `clang-cl` / CMake `-T ClangCL` or MinGW-w64 for `unsigned __int128`), plus the optional POSIX multi-threaded cached SLH-DSA Signer [`bindings/c/clever_pq_signer.c`](bindings/c/clever_pq_signer.c), or runs the prebuilt WebAssembly module [`dist/clever_pq.llvm.wasm`](dist/clever_pq.llvm.wasm). **No CleverLang or Zig toolchain is required.**
+**Apple M5 Max (`-O3 -mcpu=native`):**
 
-| Language / Platform | Install / Build | Binding |
+| Operation | clever-pq | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
+|---|---:|---:|---:|---:|---:|
+| ML-KEM-768 KeyGen | **4.87** | 23.50 (**4.82×**) | 10.08 (**2.07×**) | 25.32 (**5.20×**) | 9.64 (**1.98×**) |
+| ML-KEM-768 Encaps | **5.36** | 15.07 (**2.81×**) | 11.97 (**2.23×**) | 26.48 (**4.94×**) | 7.82 (**1.46×**) |
+| ML-KEM-768 Decaps | **6.22** | 24.22 (**3.90×**) | 13.50 (**2.17×**) | 36.19 (**5.82×**) | 8.40 (**1.35×**) |
+| ML-KEM-1024 KeyGen | **7.72** | 35.05 (**4.54×**) | 15.27 (**1.98×**) | 37.96 (**4.91×**) | 14.12 (**1.83×**) |
+| ML-KEM-1024 Encaps | **8.57** | 20.83 (**2.43×**) | 16.88 (**1.97×**) | 38.25 (**4.46×**) | 11.13 (**1.30×**) |
+| ML-KEM-1024 Decaps | **9.51** | 30.89 (**3.25×**) | 19.10 (**2.01×**) | 48.45 (**5.09×**) | 11.54 (**1.21×**) |
+
+**AMD EPYC 9B45 Zen 5 (`-O3 -march=native`):**
+
+| Operation | clever-pq | OpenSSL 4.1.1 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
+|---|---:|---:|---:|---:|---:|
+| ML-KEM-768 KeyGen | **6.06** | 32.84 (**5.42×**) | 5.93 (0.98×) | 52.10 (**8.60×**) | 9.37 (**1.55×**) |
+| ML-KEM-768 Encaps | **6.58** | 21.15 (**3.21×**) | 6.53 (0.99×) | 51.78 (**7.87×**) | 10.06 (**1.53×**) |
+| ML-KEM-768 Decaps | **7.06** | 32.79 (**4.65×**) | 8.71 (**1.23×**) | 71.15 (**10.08×**) | 8.73 (**1.24×**) |
+| ML-KEM-1024 KeyGen | **7.80** | 49.44 (**6.34×**) | 7.94 (**1.02×**) | 78.64 (**10.08×**) | 12.55 (**1.61×**) |
+| ML-KEM-1024 Encaps | **8.74** | 28.78 (**3.29×**) | 8.88 (**1.02×**) | 75.86 (**8.68×**) | 13.69 (**1.57×**) |
+| ML-KEM-1024 Decaps | **9.44** | 43.90 (**4.65×**) | 11.79 (**1.25×**) | 101.03 (**10.70×**) | 12.16 (**1.29×**) |
+
+### ML-DSA (FIPS 204) vs OpenSSL, liboqs & RustCrypto
+
+15 paired rounds, median latency in µs across 64 deterministic messages ([M5 Max log](bench/results/native-m5-15r.txt), [Zen 5 log](bench/results/native-zen5-15r.txt)):
+
+**Apple M5 Max (`-O3 -mcpu=native`):**
+
+| Operation | clever-pq | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.1.2 |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 KeyGen | **11.27** | 37.79 (**3.35×**) | 22.90 (**2.03×**) | 78.40 (**6.95×**) |
+| ML-DSA-44 Sign | **41.73** | 210.60 (**5.05×**) | 58.85 (**1.41×**) | 291.99 (**7.00×**) |
+| ML-DSA-44 Verify | **11.82** | 39.25 (**3.32×**) | 22.12 (**1.87×**) | 51.52 (**4.36×**) |
+| ML-DSA-65 KeyGen | **18.45** | 72.59 (**3.94×**) | 40.94 (**2.22×**) | 132.60 (**7.19×**) |
+| ML-DSA-65 Sign | **62.89** | 329.99 (**5.25×**) | 92.20 (**1.47×**) | 464.16 (**7.38×**) |
+| ML-DSA-65 Verify | **17.80** | 61.00 (**3.43×**) | 37.82 (**2.12×**) | 80.79 (**4.54×**) |
+| ML-DSA-87 KeyGen | **29.33** | 99.11 (**3.38×**) | 72.41 (**2.47×**) | 187.08 (**6.38×**) |
+| ML-DSA-87 Sign | **78.52** | 374.10 (**4.76×**) | 125.09 (**1.59×**) | 512.00 (**6.52×**) |
+| ML-DSA-87 Verify | **30.82** | 100.70 (**3.27×**) | 69.04 (**2.24×**) | 135.16 (**4.39×**) |
+
+**AMD EPYC 9B45 Zen 5 (`-O3 -march=native`):**
+
+| Operation | clever-pq | OpenSSL 4.1.1 | liboqs 0.16.0 | RustCrypto 0.1.2 |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 KeyGen | **10.86** | 26.11 (**2.40×**) | 11.36 (**1.05×**) | 161.84 (**14.90×**) |
+| ML-DSA-44 Sign | **39.21** | 89.60 (**2.28×**) | 42.07 (**1.07×**) | 576.52 (**14.70×**) |
+| ML-DSA-44 Verify | **12.27** | 18.85 (**1.54×**) | 13.02 (**1.06×**) | 112.49 (**9.17×**) |
+| ML-DSA-65 KeyGen | **20.06** | 60.47 (**3.01×**) | 20.43 (**1.02×**) | 266.76 (**13.30×**) |
+| ML-DSA-65 Sign | **62.58** | 140.74 (**2.25×**) | 67.13 (**1.07×**) | 899.45 (**14.37×**) |
+| ML-DSA-65 Verify | **19.30** | 28.65 (**1.48×**) | 22.16 (**1.15×**) | 174.97 (**9.06×**) |
+| ML-DSA-87 KeyGen | **28.72** | 60.83 (**2.12×**) | 30.09 (**1.05×**) | 381.06 (**13.27×**) |
+| ML-DSA-87 Sign | **65.77** | 149.22 (**2.27×**) | 69.83 (**1.06×**) | 973.26 (**14.80×**) |
+| ML-DSA-87 Verify | **29.47** | 45.33 (**1.54×**) | 31.82 (**1.08×**) | 277.12 (**9.40×**) |
+
+## Install
+
+| Language | Install / Build | Guide |
 |---|---|---|
-| **C (Linux, macOS, Windows, iOS, embedded)** | Copy `dist/clever_pq.{c,h}` or `make && make install` or `cmake -S . -B build` | [`dist/`](dist/) · [`bindings/c/`](bindings/c/) |
-| **C++20** | `#include "clever_pq.hpp"` + `cmake` target `clever_pq::cpp` (or `make test-cpp`) | [`bindings/cpp/`](bindings/cpp/) |
-| **Rust** | `cargo add clever-pq --git https://github.com/cleverlang/clever-pq` | [`bindings/rust/`](bindings/rust/) |
-| **Python 3.10+** | `pip install "clever-pq @ git+https://github.com/cleverlang/clever-pq#subdirectory=bindings/python"` | [`bindings/python/`](bindings/python/) |
-| **JS / TS / Node / Browser / Deno / Bun** | Zero-build WebAssembly (`dist/clever_pq.llvm.wasm` / `dist/clever_pq.wasm`) | [`bindings/node/`](bindings/node/) |
-| **Go (cgo)** | `cd bindings/go && go test ./...` | [`bindings/go/`](bindings/go/) |
-| **Zig (0.17+)** | `zig fetch --save git+https://github.com/cleverlang/clever-pq` (`zig build test` / `zig build lib`) | [`bindings/zig/`](bindings/zig/) |
-| **Swift (macOS / iOS / Linux)** | `.package(url: "https://github.com/cleverlang/clever-pq.git", branch: "main")` (`swift test -c release`) | [`bindings/swift/`](bindings/swift/) |
-| **Ruby (3.1+, GVL-free)** | `cd bindings/ruby/ext/clever_pq && ruby extconf.rb && make` | [`bindings/ruby/`](bindings/ruby/) |
-| **Java 17+ / Kotlin (JNI)** | `cd bindings/java && make test` | [`bindings/java/`](bindings/java/) |
-| **.NET 8+ / C# (P/Invoke)** | `make shared` + `dotnet run --project bindings/dotnet/tests/CleverPq.Tests` | [`bindings/dotnet/`](bindings/dotnet/) |
+| **C** | Copy `dist/clever_pq.{c,h}` · or `make && make install` · or `cmake -S . -B build` | [dist/](dist/) · [bindings/c](bindings/c/) |
+| **C++20** | `#include "clever_pq.hpp"` (CMake target `clever_pq::cpp`) | [bindings/cpp](bindings/cpp/README.md) |
+| **Rust** | `cargo add clever-pq --git https://github.com/cleverlang/clever-pq` | [bindings/rust](bindings/rust/README.md) |
+| **Python** | `pip install 'clever-pq @ git+https://github.com/cleverlang/clever-pq#subdirectory=bindings/python'` | [bindings/python](bindings/python/README.md) |
+| **JS / TS / Browser / Deno / Bun** | Zero-build WebAssembly (`bindings/node/index.mjs` + `dist/clever_pq.llvm.wasm`) | [bindings/node](bindings/node/README.md) |
+| **Go** | `cd bindings/go && go test ./...` (cgo) | [bindings/go](bindings/go/README.md) |
+| **Zig (0.17+)** | `zig fetch --save git+https://github.com/cleverlang/clever-pq` | [bindings/zig](bindings/zig/README.md) |
+| **Swift** | `.package(url: "https://github.com/cleverlang/clever-pq.git", branch: "main")` | [bindings/swift](bindings/swift/README.md) |
+| **Ruby** | `gem "clever_pq", git: "https://github.com/cleverlang/clever-pq", glob: "bindings/ruby/*.gemspec"` | [bindings/ruby](bindings/ruby/README.md) |
+| **Java / Kotlin** | `cd bindings/java && make test` (JNI) | [bindings/java](bindings/java/README.md) |
+| **C# / .NET** | `make shared` + reference `bindings/dotnet/src/CleverPq/CleverPq.csproj` | [bindings/dotnet](bindings/dotnet/README.md) |
 
-### Quick Start Examples
+Native builds use GCC or Clang (on Windows: `clang-cl` / CMake `-T ClangCL` or MinGW-w64 for `unsigned __int128`). Each guide has the full API and build options.
 
-**C** — drop `dist/clever_pq.c` and `dist/clever_pq.h` into any project (or link `-lclever_pq` via `make install` / `pkg-config clever-pq` / CMake `clever_pq::clever_pq`):
+## Quick start
 
-```c
-#include "clever_pq.h"
-#include "clever_pq_signer.h"
+**Python**
 
-/* FIPS 203 ML-KEM-768 */
-uint8_t ek[1184], dk[2400], ct[1088], ss1[32], ss2[32], d[32], z[32], m[32];
-/* Fill d, z, m from your OS CSPRNG (e.g. arc4random_buf / getrandom). */
-pq_mlkem768_keygen_internal(ek, dk, d, z);
-pq_mlkem768_encaps_internal(ct, ss1, ek, m);
-pq_mlkem768_decaps(ss2, dk, ct); /* ss1 == ss2 */
+```python
+import clever_pq
 
-/* FIPS 204 ML-DSA-65 */
-uint8_t pk[1952], sk[4032], sig[3309], seed[32], rnd[32];
-pq_mldsa65_keygen_internal(pk, sk, seed);
-pq_mldsa65_sign(sig, sk, msg, msg_len, ctx, ctx_len, rnd);
-bool ok = pq_mldsa65_verify(pk, msg, msg_len, ctx, ctx_len, sig);
+pk, sk = clever_pq.SLH_DSA_SHA2_128F.keygen()
+sig = clever_pq.SLH_DSA_SHA2_128F.sign_hardened(sk, b"message", b"ctx")
+assert clever_pq.SLH_DSA_SHA2_128F.verify(pk, b"message", sig, b"ctx")
 
-/* FIPS 205 SLH-DSA-SHA2-128f (fault-hardened) */
-uint8_t spk[32], ssk[64], ssig[17088], s1[16], s2[16], s3[16], opt[16];
-pq_slhdsa_sha2_128f_keygen_internal(spk, ssk, s1, s2, s3);
-pq_slhdsa_sha2_128f_sign_hardened(ssig, ssk, msg, msg_len, ctx, ctx_len, opt, true);
-bool sok = pq_slhdsa_sha2_128f_verify(spk, msg, msg_len, ctx, ctx_len, ssig);
+ek, dk = clever_pq.ML_KEM_768.keygen()
+ct, ss = clever_pq.ML_KEM_768.encaps(ek)
+assert clever_pq.ML_KEM_768.decaps(dk, ct) == ss
 ```
 
 **Rust**
+
 ```rust
 use clever_pq::slh_dsa::SlhDsaParam;
 use clever_pq::Randomness;
+
 let p = SlhDsaParam::Sha2_128f;
 let (pk, sk) = p.keygen()?;
-let sig = p.sign_hardened(&sk, b"hello", b"ctx", Randomness::Os)?;
-assert!(p.verify(&pk, b"hello", b"ctx", &sig));
+let sig = p.sign_hardened(&sk, b"message", b"ctx", Randomness::Os)?;
+assert!(p.verify(&pk, b"message", b"ctx", &sig));
 ```
 
-**Python**
-```python
-import clever_pq
-p = clever_pq.SLH_DSA_SHA2_128F
-pk, sk = p.keygen()
-sig = p.sign_hardened(sk, b"hello", b"ctx")
-assert p.verify(pk, b"hello", sig, b"ctx")
-```
+**TypeScript / JavaScript (Node, Browser, Deno, Bun)**
 
-**TypeScript / JavaScript (Node, Browser, Deno, Bun — WebAssembly)**
 ```ts
 import { load } from "clever-pq";
+
 const pq = await load();
 const slh = pq.slhDsa("SLH-DSA-SHA2-128f");
 const { publicKey, secretKey } = slh.keygen();
 const sig = slh.signHardened(secretKey, msg, { context });
-const ok = slh.verify(publicKey, msg, sig, { context });
+slh.verify(publicKey, msg, sig, { context });
 ```
 
-**Swift (SwiftPM — zero setup, compiles C directly)**
+**Swift (zero-setup SwiftPM)**
+
 ```swift
 import CleverPQ
+
 let kp = try SLHDSAParameterSet.sha2_128f.generateKeyPair()
 let signer = try SLHDSASigner(parameterSet: .sha2_128f, secretKey: kp.secretKey, threads: 4, cachedLayers: 1)
-let sig = try signer.sign(message: Array("hello".utf8))
+let sig = try signer.sign(message: Array("message".utf8))
 ```
 
-**Zig (0.17+)**
-```zig
-const pq = @import("clever_pq");
-const kp = pq.SlhDsaSha2_128f.keygenInternal(&sk_seed, &sk_prf, &pk_seed);
-const sig = try pq.SlhDsaSha2_128f.sign(&kp.sk, "hello", "ctx", &opt_rand);
+**C**
+
+```c
+#include "clever_pq.h"
+
+uint8_t ek[1184], dk[2400], ct[1088], ss1[32], ss2[32], d[32], z[32], m[32];
+/* Fill d, z, m from your OS CSPRNG. */
+pq_mlkem768_keygen_internal(ek, dk, d, z);
+pq_mlkem768_encaps_internal(ct, ss1, ek, m);
+pq_mlkem768_decaps(ss2, dk, ct);
 ```
 
-## Layout
+See [bindings/zig](bindings/zig/README.md), [bindings/go](bindings/go/README.md), [bindings/cpp](bindings/cpp/README.md), [bindings/ruby](bindings/ruby/README.md), [bindings/java](bindings/java/README.md), and [bindings/dotnet](bindings/dotnet/README.md) for the remaining languages.
 
-| Path | Description |
-|---|---|
-| `src/keccak/keccak.clvr` | FIPS 202 Keccak-f[1600] with public and secret 1x/2x and interleaved public 3x, SHA3-256/512, SHAKE128/256 |
-| `src/mlkem/mlkem_arith.clvr`, `src/mlkem/mlkem.clvr` | FIPS 203 ML-KEM-768 & ML-KEM-1024 + NEON `SQRDMULH` NTT/INTT/BaseMul |
-| `src/mldsa/mldsa_arith.clvr`, `src/mldsa/mldsa.clvr` | FIPS 204 ML-DSA-44, ML-DSA-65 & ML-DSA-87 + NEON `SQRDMULH` NTT/INTT + vectorized Decompose/MakeHint/Norm |
-| `src/slhdsa/` | FIPS 205 SLH-DSA (all 12 parameter sets): 3-profile ARM64/Zen 5 AVX-512/Wasm SIMD128 kernels, hardened signing, parallel job exports, 41 BV laws |
-| `src/api.clvr` | 140 `@noabort(strict)` C & Wasm ABI exports |
-| `bindings/` | Zero-Clever-dependency bindings for C (`bindings/c/`), C++20 (`bindings/cpp/`), Rust, Python, Go, Node/TS/Wasm, Zig, Swift, Ruby, Java/Kotlin, and .NET/C# |
-| `Makefile`, `CMakeLists.txt`, `build.zig`, `Package.swift` | Native build & package manifests (static/shared libs, pkg-config, CMake, Zig, SwiftPM) |
-| `proofs/` | Standalone Lean 4 (`v4.34.0`) verification suite: 542 hand-written theorems (`PqProofs/Audit.lean`) |
-| `dist/` | Drop-in `clever_pq.c`, `clever_pq.h`, `clever_pq.wasm`, `clever_pq.llvm.wasm` (`tools/dist.sh`) |
-| `tests/` | Verification gate (`tests/run.sh`), 640 official NIST ACVP vectors (`tests/vectors/`), ASan/UBSan fuzzer (`tests/c/fuzz_diff.c`), Wasm tests |
-| `bench/` | Native & Wasm paired benchmarks (`bench/run.sh`), Rust competitor crate (`bench/rust/`), raw logs (`bench/results/`) |
+## Documentation
 
-## Verification & Benchmarks
-
-Set `CLEVER_BIN` to a CleverLang compiler with SHA-NI and `keccakP1600x8` support.
-Regenerate the distribution with `./tools/heavy.sh ./tools/dist.sh`. The C artifact selects
-the wide kernels when compiled with AVX-512F, VL, BW, DQ, VBMI, VBMI2, and SHA enabled.
-Set `CLEVER_HEAVY` to the absolute path of CleverLang's `tools/heavy.sh` if the
-checkout is outside `~/projects/clever/cleverlang`.
-
-```sh
-export PATH="$HOME/.elan/bin:$PATH"
-./tools/heavy.sh env RUSTFLAGS="-C target-cpu=native" cargo build --manifest-path bench/rust/Cargo.toml --locked --release
-python3 tools/import_slhdsa_acvp.py ../fastslhdsa/vectors/acvp
-FASTSLHDSA_PREFIX=../fastslhdsa/zig-out ./tests/run.sh   # Full C and Wasm release gate
-./bench/run.sh 11   # 11-round paired native & Wasm benchmarks
-```
+- [BENCHMARKS.md](BENCHMARKS.md): full 12-set SLH-DSA, ML-KEM, ML-DSA, multi-thread Signer, and WebAssembly tables, methodology, and raw logs.
+- [proofs/](proofs/): 542 hand-written Lean 4 kernel theorems (`PqProofs/Audit.lean`, 0 `sorry`, 0 custom axioms).
+- [tests/run.sh](tests/run.sh): full verification gate (no-abort, trap-site audit, `Secret` check, ACVP vectors, ASan/UBSan diff fuzzing, fault injection).
+- [tools/dist.sh](tools/dist.sh): regenerate `dist/clever_pq.{c,h,wasm,llvm.wasm}` from `src/`.
 
 ## License
 
-clever-pq is licensed under the [Apache License 2.0 with LLVM Exceptions](LICENSE) (`Apache-2.0 WITH LLVM-exception`), like the rest of CleverLang. It covers every version of this repository, including commits made before the license file was added. See [NOTICE](NOTICE).
+[Apache License 2.0 with LLVM Exceptions](LICENSE) (`Apache-2.0 WITH LLVM-exception`). See [NOTICE](NOTICE).
