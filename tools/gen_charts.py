@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Generate the benchmark SVG charts in docs/charts/ from the raw logs in bench/results/.
+"""Render the benchmark charts in docs/charts/ from the raw logs in bench/results/.
 
-Every number drawn is parsed from a result file; nothing is hardcoded.
+Every number drawn is parsed from a result file; nothing is hardcoded. Charts are HTML + CSS in the
+cleverlang.org dark style (Sora, the Clever gradient), shot at 2x by headless Chrome into PNGs:
 
-    python3 tools/gen_charts.py          # write docs/charts/*.svg and print geomeans
+    docs/charts/slhdsa-zen5.png   SLH-DSA-SHA2-128s, AMD EPYC Zen 5, library to library vs OpenSSL
+    docs/charts/slhdsa-m5.png     SLH-DSA-SHA2-128s, Apple M5 Max, library to library vs OpenSSL
+    docs/charts/mlkem-mldsa.png   ML-KEM and ML-DSA geomean speedup vs OpenSSL, per library
+
+    python3 tools/gen_charts.py          # write docs/charts/*.png and print the figures quoted in the docs
     python3 tools/gen_charts.py --md     # also print the markdown tables used in BENCHMARKS.md
+
+Needs Google Chrome and the fonts of the sibling cleverlang-site checkout (../cleverlang-site/assets).
 """
 
 from __future__ import annotations
@@ -14,7 +21,6 @@ import math
 import re
 import sys
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "bench" / "results"
@@ -245,97 +251,7 @@ def overview(D):
     return s
 
 
-# --------------------------------------------------------------------------- svg helpers
-
-FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif"
-W = 880    # overview and ML-KEM/ML-DSA charts
-WS = 1000  # SLH-DSA speed charts (long library names + time labels)
-PAD = 24
-
-# CleverLang brand palette: warm obsidian / paper cards, Clever vermilion for the shipped clever-pq,
-# warning amber for benchmark-only builds without self-checks, green for fastslhdsa, warm stone for OpenSSL.
-CLEVER_GRAD = ("#ff3d1f", "#ff7a1f")  # dark-theme vermilion -> orange bar gradient
-THEMES = {
-    "dark": dict(card="#110e0c", border="#ffffff18", fg="#faf6ef", fg2="#d6cfc7", fg3="#9c948b",
-                 grid="#ffffff14", grid2="#ffffff33", clever="url(#clever)",
-                 amber="#ffc531", warn_bg="#ffc53114", green="#2bd47d", green_soft="#2bd47d7a",
-                 openssl="#a8a29e", other="#4e4843"),
-    "light": dict(card="#faf6ef", border="#17120d1a", fg="#17120d", fg2="#574f48", fg3="#787068",
-                  grid="#17120d14", grid2="#17120d33", clever="#e03316",
-                  amber="#d97706", warn_bg="#d977060f", green="#15803d", green_soft="#15803d66",
-                  openssl="#57534e", other="#b8b1a8"),
-}
-
-
-def tw(s: str, fs: float, bold=False) -> float:
-    """Conservative text-width estimate (system sans); verified later in a real browser."""
-    w = 0.0
-    for ch in s:
-        if ch in "il.,:;|'!·()[] ":
-            w += 0.32
-        elif ch in "mwMW":
-            w += 0.9
-        elif ch.isupper() or ch.isdigit() or ch in "×µ†":
-            w += 0.66
-        else:
-            w += 0.56
-    return w * fs * (1.06 if bold else 1.0)
-
-
-class Svg:
-    def __init__(self, title, theme, width=W):
-        self.t = THEMES[theme]
-        self.w = width
-        self.title = title
-        self.items: list[str] = []
-
-    def text(self, x, y, s, fs=12, fill="fg", anchor="start", weight=None, cls=None, halo=False):
-        attrs = f'x="{x:.2f}" y="{y:.2f}" fill="{self.t.get(fill, fill)}" font-size="{fs}"'
-        if halo:  # card-coloured outline so labels stay legible where they cross the 1.0x line
-            attrs += f' stroke="{self.t["card"]}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"'
-        if weight:
-            attrs += f' font-weight="{weight}"'
-        if anchor != "start":
-            attrs += f' text-anchor="{anchor}"'
-        self.items.append(f'<text {attrs} font-variant-numeric="tabular-nums">{escape(s)}</text>')
-
-    def rect(self, x, y, w, h, fill, rx=3, cls="bar"):
-        self.items.append(f'<rect class="{cls}" x="{x:.2f}" y="{y:.2f}" width="{max(w, 0.5):.2f}" height="{h:.2f}" rx="{rx}" fill="{self.t.get(fill, fill)}"/>')
-
-    def line(self, x1, y1, x2, y2, stroke="grid", dash="2 4", width=1):
-        d = f' stroke-dasharray="{dash}"' if dash else ""
-        self.items.append(f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" stroke="{self.t.get(stroke, stroke)}" stroke-width="{width}"{d}/>')
-
-    def render(self, height):
-        t = self.t
-        W = self.w
-        head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height:.0f}" viewBox="0 0 {W} {height:.0f}" '
-                f'role="img" aria-label="{escape(self.title)}" font-family="{escape(FONT)}">\n'
-                f'<title>{escape(self.title)}</title>\n'
-                + (f'<defs><linearGradient id="clever" x1="0" y1="0" x2="1" y2="0">'
-                   f'<stop offset="0" stop-color="{CLEVER_GRAD[0]}"/><stop offset="1" stop-color="{CLEVER_GRAD[1]}"/>'
-                   f'</linearGradient></defs>\n' if t["clever"].startswith("url(") else "") +
-                f'<rect x="0.5" y="0.5" width="{W - 1}" height="{height - 1:.0f}" rx="16" fill="{t["card"]}" stroke="{t["border"]}"/>\n')
-        return head + "\n".join(self.items) + "\n</svg>\n"
-
-
-def header(svg: Svg, title, subtitle):
-    svg.text(PAD, 40, title, fs=16, weight=600)
-    svg.text(PAD, 62, subtitle, fs=12, fill="fg2")
-
-
-def legend(svg: Svg, y, entries, width=W):
-    """Swatch legend, wrapping onto further lines; returns the baseline of the last line."""
-    x = PAD
-    for color, label in entries:
-        need = 16 + tw(label, 12)
-        if x > PAD and x + need > width - PAD:
-            x, y = PAD, y + 20
-        svg.rect(x, y - 9, 10, 10, color, rx=2, cls="swatch")
-        svg.text(x + 16, y, label, fs=12, fill="fg2")
-        x += need + 22
-    return y
-
+# --------------------------------------------------------------------------- formatting
 
 def fmt_x(r):
     return f"{r:.2f}×"
@@ -366,78 +282,317 @@ def nice_step(maxv, target=6):
     return 10 * mag
 
 
-# --------------------------------------------------------------------------- chart 1: overview
+# --------------------------------------------------------------------------- the cleverlang.org look
+#
+# Dark charts in the house style of cleverlang.org/evm and /pq: warm obsidian, a glass card, Sora headings,
+# JetBrains Mono numbers, pill bars in dark tracks. Colours carry one meaning each, library to library:
+#   clever-pq (fault-hardened)        the Clever gradient (--evm), with a soft glow
+#   clever-pq, no self-checks         Clever amber, striped: benchmark-only, never a public signing path
+#   fastslhdsa (fault-hardened)       green
+#   OpenSSL (the 1.00× baseline)      light neutral
+#   everything else                   muted neutral glass (fastslhdsa's no-self-checks build included)
 
-def chart_overview(S, theme):
-    title = "clever-pq geomean speedup across ML-KEM, ML-DSA and SLH-DSA"
-    svg = Svg(title, theme)
-    header(svg, title, "Geomean of competitor time ÷ clever-pq time over every measured operation · longer bar = faster · 1.0× = same speed")
+SITE_FONTS = ROOT.parent / "cleverlang-site" / "assets"
+FONTS = {  # family -> woff2 (the site's own files; Sora is the Clever face)
+    "Sora": SITE_FONTS / "v4" / "fonts" / "sora.woff2",
+    "JetBrains Mono": SITE_FONTS / "v3" / "fonts" / "jetbrains-mono.woff2",
+    "Geist Mono": SITE_FONTS / "v3" / "fonts" / "geist-mono.woff2",
+}
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+WIDTH = 920  # logical px; rendered at deviceScaleFactor 2 -> 1840 px
 
-    pm5, pz5 = S["pq_m5"], S["pq_zen5"]
+EVM = "linear-gradient(96deg, #ffc531 0%, #ff7a1f 34%, #ff3d1f 62%, #ff4fa0 100%)"
+COLORS = {
+    "me": EVM,
+    "test": "repeating-linear-gradient(135deg, #ffc531 0 6px, rgba(255,197,49,0.62) 6px 10px)",
+    "fsl": "#2bd47d",
+    "base": "rgba(250,246,239,0.52)",
+    "them": "rgba(250,246,239,0.22)",
+}
 
-    def lab(lib, n):
-        return f"{lib} (ML-KEM only)" if n == 6 else lib
 
-    groups = [
-        ("SLH-DSA (FIPS 205) vs fastslhdsa 0.1.0 · both fault-hardened · 12 sets × KeyGen, Sign, Verify", [
-            ("Apple M5 Max", S["slh_m5"]["geomean"]),
-            ("AMD EPYC 9B45 (Zen 5)", S["slh_zen5"]["geomean"]),
-            ("WebAssembly · direct emitter", S["slh_wasm_direct"]["geomean"]),
-            ("WebAssembly · LLVM SIMD128", S["slh_wasm_llvm"]["geomean"]),
-        ]),
-        ("ML-KEM-768/1024 + ML-DSA-44/65/87 · Apple M5 Max", [
-            (lab(l, n), g) for l, (g, n) in sorted(pm5.items(), key=lambda kv: -kv[1][0])]),
-        ("ML-KEM-768/1024 + ML-DSA-44/65/87 · AMD EPYC 9B45 (Zen 5)", [
-            (lab(l, n), g) for l, (g, n) in sorted(pz5.items(), key=lambda kv: -kv[1][0])]),
-    ]
-    allv = [v for _, rows in groups for _, v in rows]
-    step = nice_step(max(allv), 6)
-    vmax = math.ceil(max(allv) / step) * step
-    label_w = max(tw(l, 12) for _, rows in groups for l, _ in rows)
-    x0 = PAD + label_w + 16
-    x1 = W - PAD - 64
-    sx = lambda v: x0 + (x1 - x0) * v / vmax
+def font_faces():
+    import base64
+    out = []
+    for fam, p in FONTS.items():
+        b64 = base64.b64encode(p.read_bytes()).decode()
+        out.append(f'@font-face{{font-family:"{fam}";src:url(data:font/woff2;base64,{b64}) format("woff2");font-weight:100 900;}}')
+    return "\n".join(out)
 
-    y = 96
-    row_h, bar_h = 26, 16
-    layout, segments = [], []
-    for gi, (gtitle, rows) in enumerate(groups):
-        if gi:
-            y += 14
-        layout.append(("g", y, gtitle))
-        y += 14
-        seg_top = y
-        for l, v in rows:
-            layout.append(("r", y, (l, v)))
-            y += row_h
-        segments.append((seg_top - 4, y - row_h + bar_h + 4))
-    bottom = segments[-1][1]
-    # grid: drawn per group so lines never cross the group headings
+
+CSS = """
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:transparent;width:%(W)dpx}
+body{font-family:"Sora",sans-serif;color:#faf6ef;-webkit-font-smoothing:antialiased}
+.card{position:relative;overflow:hidden;width:%(W)dpx;border-radius:22px;padding:26px 28px 22px;
+  background:linear-gradient(152deg,rgba(255,255,255,0.06) 0%%,rgba(255,255,255,0) 28%%),
+             linear-gradient(140deg,rgba(58,40,28,0.38),rgba(10,8,7,0.92) 62%%),#0a0807;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),inset 0 0 0 1px rgba(255,255,255,0.11)}
+.glow{position:absolute;pointer-events:none;width:560px;height:420px;right:-200px;top:-230px;border-radius:50%%;
+  background:radial-gradient(closest-side,rgba(255,61,31,0.26),rgba(255,122,31,0.10) 55%%,transparent)}
+.glow.b{left:-260px;right:auto;top:auto;bottom:-300px;background:radial-gradient(closest-side,rgba(255,79,160,0.10),transparent)}
+.kick{font:600 10.5px/1 "Geist Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:rgba(250,246,239,0.5)}
+.kick b{font-weight:600;-webkit-text-fill-color:transparent;background:%(EVM)s;-webkit-background-clip:text;background-clip:text}
+h1{margin-top:10px;font:700 22px/1.15 "Sora";letter-spacing:-.025em}
+.sub{margin-top:6px;font:500 11.5px/1.4 "Geist Mono",monospace;color:rgba(250,246,239,0.56)}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;font:500 11px/1 "Geist Mono",monospace;color:rgba(250,246,239,0.66)}
+.key span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.key i{display:inline-block;width:18px;height:8px;border-radius:99px}
+.grid{display:grid;gap:16px;margin-top:18px}
+.cols2{grid-template-columns:1fr 1fr;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px}
+.panel{position:relative;padding:14px 16px 12px;border-radius:16px;background:rgba(255,255,255,0.025);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,0.07),inset 0 0 0 1px rgba(255,255,255,0.06)}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px}
+.ph h2{font:650 13.5px/1.2 "Sora";letter-spacing:-.01em;white-space:nowrap}
+.ph small{font:500 10px/1.2 "Geist Mono",monospace;color:rgba(250,246,239,0.46);white-space:nowrap}
+.rows{position:relative}
+.row{display:grid;grid-template-columns:var(--lw) 1fr 50px;align-items:center;column-gap:10px;height:var(--rh)}
+.n{min-width:0;overflow:hidden;white-space:nowrap;line-height:1.1}
+.n b{display:block;font:600 12px/1.15 "Sora";letter-spacing:-.01em;color:rgba(250,246,239,0.66);overflow:hidden;text-overflow:clip}
+.n em{display:block;font:500 9.5px/1.15 "Geist Mono",monospace;font-style:normal;color:rgba(250,246,239,0.42);margin-top:1px}
+.row.me .n b{font-weight:700;-webkit-text-fill-color:transparent;background:%(EVM)s;-webkit-background-clip:text;background-clip:text}
+.row.me .n em{color:rgba(250,246,239,0.72)}
+.row.test .n b,.row.fsl .n b,.row.base .n b{color:#faf6ef}
+.row.test .n em{color:rgba(255,197,49,0.85)}
+.t{position:relative;height:12px;border-radius:99px;background:rgba(255,255,255,0.07)}
+.t i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;min-width:4px}
+.row.me .t i{box-shadow:0 0 18px rgba(255,61,31,0.42)}
+.x{font:500 11.5px/1 "JetBrains Mono",monospace;font-variant-numeric:tabular-nums;text-align:right;color:rgba(250,246,239,0.6);white-space:nowrap}
+.row.me .x{color:#fff;font-weight:700}
+.row.test .x,.row.fsl .x,.row.base .x{color:rgba(250,246,239,0.86)}
+.ref{position:absolute;top:-4px;bottom:-4px;width:0;border-left:1.5px dashed rgba(250,246,239,0.5);pointer-events:none}
+.axis{position:relative;height:30px;margin-top:4px}
+.axis span{position:absolute;top:3px;transform:translateX(-50%%);font:500 9.5px/1 "JetBrains Mono",monospace;color:rgba(250,246,239,0.36);white-space:nowrap}
+.axis span.one{top:17px;color:rgba(250,246,239,0.74);font-weight:600}
+.warn{padding:11px 14px;border-radius:12px;background:rgba(255,197,49,0.07);
+  box-shadow:inset 0 0 0 1px rgba(255,197,49,0.42);font:500 11px/1.5 "Sora";color:rgba(250,246,239,0.78)}
+.warn b{color:#ffc531;font-weight:700}
+.warn strong{color:#faf6ef;font-weight:650}
+.foot{margin-top:12px;font:500 9.5px/1.5 "Geist Mono",monospace;color:rgba(250,246,239,0.42)}
+"""
+
+
+def esc(s):
+    from html import escape as _e
+    return _e(str(s), quote=True)
+
+
+def bar_panel(title, note, lanes, lw=128, rh=31, vmax=None):
+    """One panel of library lanes. lanes: [(kind, name, sub, speed)] fastest first; speed vs OpenSSL (1.00x)."""
+    top = max(v for *_, v in lanes)
+    step = nice_step(top, 4)
+    vmax = vmax or math.ceil(top / step - 1e-9) * step
+    pct = lambda v: f"{100 * v / vmax:.4f}%"
+    rows = []
+    for kind, name, sub, v in lanes:
+        rows.append(
+            f'<div class="row {kind}" style="height:{rh if sub else rh - 7}px"><div class="n chk"><b>{esc(name)}</b>{f"<em>{esc(sub)}</em>" if sub else ""}</div>'
+            f'<div class="t"><i style="width:{pct(v)};background:{COLORS[kind]}"></i></div>'
+            f'<div class="x chk">{fmt_speed(v)}</div></div>')
     ticks = []
     t = 0.0
     while t <= vmax + 1e-9:
-        ticks.append(t)
-        t += step
-    for a, b in segments:
-        for t in ticks:
-            if abs(t - 1) > 1e-9:
-                svg.line(sx(t), a, sx(t), b, stroke="grid", dash="2 4")
-    for t in ticks:
-        svg.text(sx(t), bottom + 18, f"{t:g}×", fs=11, fill="fg3", anchor="middle")
-    svg.text(sx(1), bottom + 33, "1.0× = same speed", fs=11, fill="fg2", anchor="middle", weight=600)
-    for kind, yy, payload in layout:
-        if kind == "g":
-            svg.text(PAD, yy, payload, fs=12, fill="fg2", weight=600)
-        else:
-            l, v = payload
-            svg.text(x0 - 12, yy + bar_h / 2 + 4, l, fs=12, anchor="end")
-            svg.rect(x0, yy, sx(v) - x0, bar_h, "clever")
-            svg.text(sx(v) + 8, yy + bar_h / 2 + 4, fmt_x(v), fs=12, weight=600, halo=True)
-    for a, b in segments:
-        svg.line(sx(1), a - 2, sx(1), b + 2, stroke="fg2", dash="5 4", width=1.5)
-    fy = bottom + 58
-    svg.text(PAD, fy, "Full tables and raw logs: BENCHMARKS.md · interactive charts: cleverlang.org/pq", fs=11, fill="fg3")
-    return svg.render(fy + 22)
+        if abs(t - 1) > 1e-9:
+            ticks.append(f'<span style="left:{pct(t)}">{t:g}×</span>')
+        t = round(t + step, 6)
+    ticks.append(f'<span class="one" style="left:{pct(1)}">1× OpenSSL</span>')  # its own line, below the ticks
+    # The reference line and axis live in the bar column: same grid as the rows.
+    overlay = (f'<div style="position:absolute;inset:0;display:grid;grid-template-columns:var(--lw) 1fr 50px;column-gap:10px;pointer-events:none">'
+               f'<div></div><div style="position:relative"><div class="ref" style="left:{pct(1)}"></div></div><div></div></div>')
+    axis = (f'<div style="display:grid;grid-template-columns:var(--lw) 1fr 50px;column-gap:10px">'
+            f'<div></div><div class="axis">{"".join(ticks)}</div><div></div></div>')
+    return (f'<section class="panel" style="--lw:{lw}px;--rh:{rh}px"><div class="ph"><h2>{esc(title)}</h2><small>{esc(note)}</small></div>'
+            f'<div class="rows">{"".join(rows)}{overlay}</div>{axis}</section>')
+
+
+def page(kicker, title, sub, key, body, foot):
+    keyhtml = "".join(f'<span><i style="background:{COLORS[k]}{";box-shadow:0 0 10px rgba(255,61,31,0.45)" if k == "me" else ""}"></i>{esc(l)}</span>' for k, l in key)
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{font_faces()}
+{CSS % {"W": WIDTH, "EVM": EVM}}</style></head><body>
+<div class="card" id="card"><div class="glow"></div><div class="glow b"></div><div style="position:relative">
+<div class="kick"><b>clever-pq</b> · {esc(kicker)}</div><h1>{esc(title)}</h1><div class="sub">{esc(sub)}</div>
+<div class="key">{keyhtml}</div>{body}<div class="foot">{foot}</div></div></div>
+<script>
+document.fonts.ready.then(() => {{
+  const card = document.getElementById('card').getBoundingClientRect();
+  const fams = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/"/g, ''));
+  const bad = [];
+  for (const el of document.querySelectorAll('.chk, .chk *, h1, h2, .sub, .key span, .ph small, .axis span, .warn, .foot')) {{
+    const r = el.getBoundingClientRect();
+    if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline') bad.push('overflow:' + el.textContent.trim().slice(0, 40));
+    if (r.left < card.left + 4 || r.right > card.right - 4 || r.bottom > card.bottom - 4) bad.push('outside:' + el.textContent.trim().slice(0, 40));
+  }}
+  // label/value text must not collide with its neighbours in the same panel header
+  for (const ph of document.querySelectorAll('.ph')) {{
+    const [a, b] = [ph.children[0].getBoundingClientRect(), ph.children[1].getBoundingClientRect()];
+    if (a.right > b.left - 4) bad.push('header-collision:' + ph.textContent.slice(0, 40));
+  }}
+  // axis labels must not collide with each other (per line)
+  for (const ax of document.querySelectorAll('.axis')) {{
+    const rs = [...ax.children].map(e => [e.getBoundingClientRect(), e.textContent]).sort((a, b) => a[0].left - b[0].left);
+    for (let i = 1; i < rs.length; i++) for (let j = 0; j < i; j++)
+      if (Math.abs(rs[i][0].top - rs[j][0].top) < 4 && rs[j][0].right > rs[i][0].left - 3) bad.push('axis-collision:' + rs[j][1] + '/' + rs[i][1]);
+  }}
+  // lane labels must stay inside their row
+  for (const row of document.querySelectorAll('.row')) {{
+    const r = row.getBoundingClientRect(), n = row.querySelector('.n').getBoundingClientRect();
+    if (n.top < r.top - 0.5 || n.bottom > r.bottom + 0.5) bad.push('row-overflow:' + row.textContent.slice(0, 30));
+  }}
+  document.body.setAttribute('data-h', Math.ceil(card.height));
+  document.body.setAttribute('data-fonts', [...new Set(fams)].sort().join(','));
+  document.body.setAttribute('data-bad', JSON.stringify(bad));
+}});
+</script></body></html>"""
+
+
+def _png_size(path: Path):
+    import struct
+    b = path.read_bytes()[:24]
+    assert b[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack(">II", b[16:24])
+
+
+def render(html: str, out: Path):
+    """HTML -> 2x PNG with headless Chrome: one pass to measure (and check fonts / overflow), one to shoot."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="clever-pq-charts-") as td:
+        src = Path(td) / (out.stem + ".html")
+        src.write_text(html)
+        common = [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
+                  f"--user-data-dir={td}/profile", "--virtual-time-budget=4000", "--force-device-scale-factor=2"]
+        dom = subprocess.run(common + [f"--window-size={WIDTH},3000", "--dump-dom", src.as_uri()],
+                             capture_output=True, text=True, check=True).stdout
+        m = re.search(r'<body data-h="(\d+)" data-fonts="([^"]*)" data-bad="([^"]*)"', dom)
+        assert m, "chart page never reported its size (fonts.ready did not resolve?)"
+        h, fonts, bad = int(m.group(1)), m.group(2).split(","), json.loads(m.group(3).replace("&quot;", '"'))
+        assert {"Sora", "JetBrains Mono", "Geist Mono"} <= set(fonts), f"{out.name}: fonts not loaded: {fonts}"
+        assert not bad, f"{out.name}: layout problems: {bad}"
+        subprocess.run(common + [f"--window-size={WIDTH},{h}", "--default-background-color=00000000",
+                                 f"--screenshot={out}", src.as_uri()], capture_output=True, check=True)
+    assert _png_size(out) == (2 * WIDTH, 2 * h), (out, _png_size(out), h)
+    return h
+
+
+# --------------------------------------------------------------------------- SLH-DSA-SHA2-128s: library to library
+
+CHART_NAME = {"rustcrypto": "RustCrypto", "fluhrer": "Fluhrer", "sphincsplus-sha2-avx2": "SPHINCS+ avx2 †",
+              "sphincsplus-ref": "SPHINCS+ ref †", "pqclean-clean": "PQClean clean †", "pqclean-avx2": "PQClean avx2 †"}
+CONFIG = {"-signer": "Signer", "-cached": "tree cache", "-parallel": "parallel", "-parallel-cached": "parallel · cache",
+          "-multithread": "multithread", "-unhardened-signer": "Signer", "-signer-no-self-checks": "Signer"}
+
+
+def slh_kind(rid):
+    if rid.startswith("clever-pq"):
+        return "test" if "no-self-checks" in rid else "me"
+    if rid == "fastslhdsa" or rid == "fastslhdsa-signer":
+        return "fsl"
+    return "base" if rid == BASELINE_ID else "them"
+
+
+def slh_lanes(sp, add_openssl_1t=False):
+    """Collapse configurations to one lane per library (its fastest), keeping no-self-checks builds as their own lanes."""
+    best = {}
+    for r, v in sp:
+        b = base_id(r["id"])
+        key = (b, is_bench_only(r))
+        if key not in best or v > best[key][1]:
+            best[key] = (r, v)
+    lanes = []
+    for (b, bench), (r, v) in best.items():
+        name = CHART_NAME.get(b, SHORT.get(b, r["library"]))
+        cfg = CONFIG.get(r["id"][len(b):], "")
+        if b == "fluhrer":
+            cfg = "parallel-sphincsplus"
+        sub = " · ".join(x for x in (("no self-checks" if bench else ""), cfg) if x)
+        lanes.append((slh_kind(r["id"]), name, sub, v))
+    if add_openssl_1t:
+        lanes.append(("base", "OpenSSL", "1 thread", 1.0))
+    return sorted(lanes, key=lambda l: -l[3])
+
+
+SLH_KEY = [("me", "clever-pq · fault-hardened"), ("test", "clever-pq, no self-checks · benchmark-only"),
+           ("fsl", "fastslhdsa · fault-hardened"), ("base", "OpenSSL = 1.00×"), ("them", "other libraries · unhardened")]
+
+WARNING = ("<b>⚠ Fault injection.</b> One bit-flip during unhardened SLH-DSA signing can leak secret-key material "
+           "(grafting-trees attack). <strong>rust-pq, OpenSSL, RustCrypto, liboqs</strong>, every grey library here and the "
+           "benchmark-only <strong>no self-checks</strong> builds skip per-signature fault checks: do not use them in hardware "
+           "wallets, HSMs, validator/sequencer keys, firmware/code signers or long-lived production keys. "
+           "<strong>clever-pq always signs fault-hardened.</strong>")
+
+
+def chart_slh(cmp, unh, machine, short_machine, expect):
+    panels = speed_panels(cmp, unh)
+    # Every figure quoted in the docs is re-derived from the unrounded JSON medians; fail loudly on any drift.
+    for (pi, rid), (want_base_ms, want_ms, want_label) in expect.items():
+        _, sc, _, base, sp = panels[pi]
+        r, v = next((r, v) for r, v in sp if r["id"] == rid)
+        assert base["median_ms"] == want_base_ms and r["median_ms"] == want_ms, (machine, pi, rid, base["median_ms"], r["median_ms"])
+        got = f"{fmt_speed(v)} · {fmt_time_ms(r['median_ms'])}"
+        assert got == want_label, (machine, pi, rid, got, want_label)
+    (t1, _, _, b1, s1), (_, _, mt, _, smt), (_, _, _, bv, sv), _ = panels
+    l1, lmt, lv = slh_lanes(s1), slh_lanes(smt, add_openssl_1t=True), slh_lanes(sv)
+    # The hardened clever-pq lane is its Signer: the figure the README quotes.
+    me = lambda lanes: next(v for k, _, _, v in lanes if k == "me")
+    assert abs(me(l1) - next(v for r, v in s1 if r["id"] == "clever-pq-signer")) < 1e-12
+    assert abs(me(lmt) - next(v for r, v in smt if r["id"] == "clever-pq-signer")) < 1e-12
+    meta = lambda base: f"1.00× = OpenSSL · {fmt_time_ms(base['median_ms'])}"
+    left = ('<div class="stack">' + bar_panel("Sign · 1 thread", meta(b1), l1, lw=150)
+            + f'<div class="warn">{WARNING}</div></div>')
+    right = ('<div class="stack">'
+             + bar_panel(f"Sign · {mt} threads", f"vs OpenSSL 1 thread · {fmt_time_ms(b1['median_ms'])}", lmt, lw=150)
+             + bar_panel("Verify · 1 thread", meta(bv), lv, lw=150) + "</div>")
+    others = len(competitors(cmp))
+    foot = ("Speed = OpenSSL median ÷ library median, longer bar = faster. One lane per library at its fastest configuration "
+            "(<em>Signer</em> = cached multi-message signer). No-self-checks rows: benchmark-only builds from a separate interleaved run. "
+            "† SPHINCS+ round 3.1 code. "
+            + (f"conduition multithread spawns its own threads with no limit (up to {cmp['logical_cpus']} logical CPUs). "
+               if any(r["id"] == "conduition-multithread" and r["threads"] > 8 for r in cmp["rows"]) else "")
+            + "Full tables: BENCHMARKS.md · interactive: cleverlang.org/pq")
+    html = page(f"SLH-DSA · {short_machine}", f"SLH-DSA-SHA2-128s on {machine}",
+                f"clever-pq vs {others} other implementations · speed vs OpenSSL (= 1.00×) · linear · longer bar = faster",
+                SLH_KEY, f'<div class="grid cols2">{left}{right}</div>', foot)
+    stats = {"sign1": me(l1), "signmt": me(lmt), "verify": me(lv), "mt": mt,
+             "nsc1": next(v for k, _, _, v in l1 if k == "test"), "nscmt": next(v for k, _, _, v in lmt if k == "test")}
+    return html, stats
+
+
+# --------------------------------------------------------------------------- ML-KEM / ML-DSA: library to library
+
+def ml_lanes(rows, fam):
+    """Geomean speedup vs OpenSSL over every op of the family, per library, from the µs medians."""
+    fr = [r for r in rows if r["alg"].startswith(fam)]
+    libs = list(fr[0]["libs"])
+    (ossl,) = [l for l in libs if l.startswith("OpenSSL")]
+    lanes = [("me", "clever-pq", "", geomean(r["libs"][ossl] / r["clever_us"] for r in fr))]
+    for l in libs:
+        name, _, ver = l.partition(" ")
+        lanes.append(("base" if l == ossl else "them", name, ver, geomean(r["libs"][ossl] / r["libs"][l] for r in fr)))
+    lanes.sort(key=lambda t: -t[3])
+    assert lanes[0][0] == "me", (fam, lanes)  # clever-pq is the fastest library in every card
+    return lanes, len(fr)
+
+
+def chart_ml(D):
+    cards, stats = [], {}
+    for fam in ("ML-KEM", "ML-DSA"):
+        machines = (("nat_m5", "Apple M5 Max"), ("nat_zen5", "AMD EPYC Zen 5"))
+        got = {key: ml_lanes(D[key], fam) for key, _ in machines}
+        top = max(l[3] for lanes, _ in got.values() for l in lanes)  # one scale per family, so M5 and Zen 5 read side by side
+        step = nice_step(top, 4)
+        vmax = math.ceil(top / step - 1e-9) * step
+        for key, mach in machines:
+            lanes, n = got[key]
+            stats[(fam, key)] = lanes
+            cards.append(bar_panel(f"{fam} · {mach}", f"geomean of {n} ops", lanes, lw=118, rh=30, vmax=vmax))
+    sub = "Library to library · geomean speedup vs OpenSSL (= 1.00×) over every operation · linear · longer bar = faster"
+    foot = ("ML-KEM-768/1024 KeyGen, Encaps, Decaps; ML-DSA-44/65/87 KeyGen, Sign, Verify. Medians of 15 paired rounds "
+            "(bench/results/native-*-15r.txt). Full tables: BENCHMARKS.md · interactive: cleverlang.org/pq")
+    html = page("ML-KEM & ML-DSA", "ML-KEM (FIPS 203) & ML-DSA (FIPS 204)", sub,
+                [("me", "clever-pq"), ("base", "OpenSSL = 1.00×"), ("them", "libcrux · liboqs · RustCrypto")],
+                f'<div class="grid cols2">{"".join(cards)}</div>', foot)
+    return html, stats
 
 
 # --------------------------------------------------------------------------- charts 2/3: SLH-DSA-SHA2-128s speed vs OpenSSL
@@ -499,14 +654,6 @@ def label_for(r):
     return lab
 
 
-def color_for(r):
-    if r["id"].startswith("clever-pq"):
-        return "amber" if is_bench_only(r) else "clever"
-    if r["id"].startswith("fastslhdsa"):
-        return "green_soft" if is_bench_only(r) else "green"
-    return "openssl" if r["id"] == BASELINE_ID else "other"
-
-
 def competitors(cmp):
     return sorted({base_id(r["id"]) for r in cmp["rows"]} - {"clever-pq"})
 
@@ -546,213 +693,6 @@ def speed_panels(cmp, unh):
 def anchor_drift(unh):
     """Sign-scenario drift of the hardened anchors between the no-self-checks run and the compare run, in %."""
     return [a["deviation_pct"] for a in unh["anchor_check_vs_published"] if a["scenario"] == "sign"]
-
-
-FAULT_WARNING = [
-    "In SLH-DSA, a single transient bit-flip during signing can leak secret key material that lets an attacker forge signatures",
-    "(grafting-trees fault attack). OpenSSL, BoringSSL, RustCrypto, liboqs, rust-pq and every other grey library here, and the",
-    "amber benchmark-only “no self-checks” builds, omit per-signature fault checks. Do not use unhardened SLH-DSA signing in",
-    "hardware wallets, HSMs, validator/sequencer keys, firmware/code signers or long-lived production keys.",
-    "clever-pq’s public API, bindings and dist/ always sign fault-hardened; there is no unhardened public signing path.",
-]
-
-
-def chart_speed(cmp, unh, machine, theme, expect):
-    panels = speed_panels(cmp, unh)
-    # Every figure quoted in the docs is re-derived here from the unrounded JSON medians; fail loudly on any drift.
-    for (pi, rid), (want_base_ms, want_ms, want_label) in expect.items():
-        _, sc, _, base, sp = panels[pi]
-        r, v = next((r, v) for r, v in sp if r["id"] == rid)
-        assert base["median_ms"] == want_base_ms and r["median_ms"] == want_ms, (machine, pi, rid, base["median_ms"], r["median_ms"])
-        assert v == want_base_ms / want_ms, (machine, pi, rid, v)
-        got = f"{fmt_speed(v)} · {fmt_time_ms(r['median_ms'])}"
-        assert got == want_label, (machine, pi, rid, got, want_label)
-
-    n_comp = len(competitors(cmp))
-    title = f"SLH-DSA-SHA2-128s on {machine}: how much faster than OpenSSL, vs {n_comp} other implementations"
-    svg = Svg(title, theme, width=WS)
-    header(svg, title, "Speed vs OpenSSL 1 thread (= 1.00×) · linear scale · higher / longer bar = faster · each bar ends with speed · median time")
-    has_fast_unh = any(r["id"].startswith("fastslhdsa-unhardened") for r in cmp["rows"])
-    ent = [("clever", "clever-pq (fault-hardened public API)"),
-           ("amber", "clever-pq, no self-checks (benchmark-only, unhardened)"),
-           ("green", "fastslhdsa (fault-hardened)")]
-    if has_fast_unh:
-        ent.append(("green_soft", "fastslhdsa, no self-checks (benchmark-only)"))
-    ent += [("openssl", "OpenSSL (1.00× baseline)"), ("other", "other unhardened libraries")]
-    y = legend(svg, 92, ent, svg.w)
-
-    # Fault-injection callout.
-    y += 18
-    box_top = y
-    lines_y = y + 22
-    body_y = lines_y + 19
-    box_h = (body_y - box_top) + 17 * (len(FAULT_WARNING) - 1) + 13
-    svg.rect(PAD, box_top, svg.w - 2 * PAD, box_h, "warn_bg", rx=8, cls="callout")
-    svg.items.append(f'<rect class="callout" x="{PAD + 0.75:.2f}" y="{box_top + 0.75:.2f}" width="{svg.w - 2 * PAD - 1.5:.2f}" '
-                     f'height="{box_h - 1.5:.2f}" rx="8" fill="none" stroke="{svg.t["amber"]}" stroke-opacity="0.6" stroke-width="1.5"/>')
-    svg.text(PAD + 14, lines_y, "⚠ Fault-injection warning: do not use unhardened SLH-DSA signing for keys that matter",
-             fs=12.5, fill="amber", weight=700)
-    for i, line in enumerate(FAULT_WARNING):
-        svg.text(PAD + 14, body_y + 17 * i, line, fs=11.5, fill="fg" if i == len(FAULT_WARNING) - 1 else "fg2",
-                 weight=600 if i == len(FAULT_WARNING) - 1 else None)
-    y = box_top + box_h
-
-    all_labels = [label_for(r) for p in panels for r, _ in p[4]]
-    label_w = max(tw(l, 12, bold=True) for l in all_labels)
-    x0 = PAD + label_w + 14
-
-    def value_label(r, v):
-        return f"{fmt_speed(v)} · {fmt_time_ms(r['median_ms'])}"
-
-    row_h, bar_h = 20, 13
-    y += 36
-    for ptitle, sc, th, base, sp in panels:
-        vmax_raw = max(v for _, v in sp)
-        step = nice_step(vmax_raw, 5)
-        vmax = math.ceil(vmax_raw / step - 1e-9) * step
-        ref = vmax <= 12  # dashed 1.0x reference only where it is readable on the linear scale
-        # Widest x1 such that every value label still fits inside the card.
-        x1 = svg.w - PAD - 60
-        for r, v in sp:
-            need = tw(value_label(r, v), 12, bold=True) + 10
-            f = v / vmax
-            x1 = min(x1, x0 + (svg.w - PAD - need - x0) / f)
-        sx = lambda v, x1=x1, vmax=vmax: x0 + (x1 - x0) * v / vmax
-
-        svg.text(PAD, y, ptitle, fs=13, weight=600)
-        svg.text(svg.w - PAD, y, f"1.00× = OpenSSL · 1 thread · {fmt_time_ms(base['median_ms'])}", fs=11, fill="fg3", anchor="end")
-        y += 14
-        ytop = y
-        y_end = ytop + row_h * len(sp)
-        t = 0.0
-        while t <= vmax + 1e-9:
-            if not (ref and abs(t - 1) < 1e-9):
-                svg.line(sx(t), ytop - 3, sx(t), y_end + 1, stroke="grid", dash="2 4")
-            svg.text(sx(t), y_end + 15, f"{t:g}×", fs=11, fill="fg3", anchor="middle")
-            t = round(t + step, 6)
-        for r, v in sp:
-            strong = r["id"].startswith(("clever-pq", "fastslhdsa")) or r["id"] == BASELINE_ID
-            svg.text(x0 - 12, y + bar_h / 2 + 4, label_for(r), fs=12, anchor="end",
-                     fill="fg" if strong else "fg2", weight=600 if r["id"].startswith("clever-pq") else None)
-            svg.rect(x0, y, sx(v) - x0, bar_h, color_for(r))
-            y += row_h
-        if ref:
-            # 1.0x reference on top of the bars, broken wherever a value label would cross it.
-            xr = sx(1)
-            keep = []
-            for r, v in sp:
-                lx = sx(v) + 8
-                lw = tw(value_label(r, v), 12, bold=True)
-                keep.append(not (lx - 6 <= xr <= lx + lw + 6))
-            seg = None
-            for i, k in enumerate(keep + [False]):
-                top = ytop + i * row_h - (6 if i == 0 else 3.5)
-                if k and seg is None:
-                    seg = top
-                elif not k and seg is not None:
-                    svg.line(xr, seg, xr, ytop + i * row_h - 3.5 if i < len(sp) else y_end + 2,
-                             stroke="fg2", dash="5 4", width=1.5)
-                    seg = None
-        yy = ytop
-        for r, v in sp:
-            hero = r["id"].startswith("clever-pq")
-            svg.text(sx(v) + 8, yy + bar_h / 2 + 4, value_label(r, v), fs=12,
-                     fill="fg" if hero else "fg2", weight=600 if hero else None, halo=True)
-            yy += row_h
-        if ref:
-            svg.text(sx(1), y_end + 29, "1.0× (OpenSSL)", fs=11, fill="fg2", anchor="middle", weight=600)
-            y = y_end + 62
-        else:
-            y = y_end + 48
-
-    drift = anchor_drift(unh)
-    lo, hi = min(drift), max(drift)
-    notes = [
-        "Speed = OpenSSL 1-thread median ÷ library median (the multi-thread panel too). Hedged signing, 32-byte message, pooled",
-        "medians of 3 interleaved rounds. No-self-checks rows are benchmark-only builds for a like-for-like comparison with unhardened",
-        "libraries; they come from a separate interleaved run on the same machine, where the hardened builds re-measured "
-        + (f"within {max(abs(lo), abs(hi)):.1f}%." if max(abs(lo), abs(hi)) < 1 else f"{lo:.0f}–{hi:.0f}% slower (conservative)."),
-        "† SPHINCS+ round 3.1 code: same cost structure as FIPS 205, not byte-compatible.",
-    ]
-    if any(r["id"] == "conduition-multithread" and r["threads"] > 8 for r in cmp["rows"]):
-        notes.append(f"conduition multithread spawns its own threads with no limit (up to {cmp['logical_cpus']} logical CPUs).")
-    y -= 14
-    for n in notes:
-        svg.text(PAD, y, n, fs=11, fill="fg3")
-        y += 16
-    y += 4
-    svg.text(PAD, y, "Full tables and raw samples: BENCHMARKS.md · interactive charts: cleverlang.org/pq", fs=11, fill="fg3")
-    return svg.render(y + 22)
-
-
-# --------------------------------------------------------------------------- chart 4: ML-KEM / ML-DSA
-
-def chart_mlkem_mldsa(D, theme):
-    title = "ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux"
-    svg = Svg(title, theme)
-    header(svg, title, "Per parameter set: geomean of competitor ÷ clever-pq median over its 3 operations · longer bar = faster · 1.0× = same speed")
-
-    panels = [("Apple M5 Max", D["nat_m5"]), ("AMD EPYC 9B45 (Zen 5)", D["nat_zen5"])]
-    data = [native_set_geomeans(rows) for _, rows in panels]
-    vmax_raw = max(v for g, _ in data for d in g.values() for v in d.values())
-    step = nice_step(vmax_raw, 4)
-    vmax = math.ceil(vmax_raw / step) * step
-    gap = 32
-    pw = (W - 2 * PAD - gap) / 2
-    libs_all = [l for g, _ in data for d in g.values() for l in d]
-    lab_w = max(tw(l, 12) for l in libs_all)
-    row_h, bar_h = 19, 13
-
-    end_y = 0
-    for pi, ((pname, _), (g, lat)) in enumerate(zip(panels, data)):
-        px = PAD + pi * (pw + gap)
-        x0 = px + lab_w + 10
-        x1 = px + pw - 46
-        sx = lambda v: x0 + (x1 - x0) * v / vmax
-        y = 98
-        svg.text(px, y, pname, fs=13, weight=600)
-        y += 12
-        ytop = y
-        layout = []
-        segs = []
-        for alg, libs in g.items():
-            y += 22
-            layout.append(("g", y, alg))
-            y += 8
-            seg_top = y
-            for lib, v in libs.items():
-                layout.append(("r", y, (lib, v)))
-                y += row_h
-            segs.append((seg_top - 3, y - row_h + bar_h + 3))
-        ybot = y + 2
-        ticks = []
-        t = 0.0
-        while t <= vmax + 1e-9:
-            ticks.append(t)
-            t += step
-        for a_, b_ in segs:  # grid only behind bar rows, never through the group headings
-            for t in ticks:
-                svg.line(sx(t), a_, sx(t), b_, stroke="grid", dash="2 4")
-            svg.line(sx(1), a_, sx(1), b_, stroke="grid2", dash=None)
-        for t in ticks:
-            svg.text(sx(t), ybot + 16, f"{t:g}×", fs=11, fill="fg3", anchor="middle")
-        for kind, yy, p in layout:
-            if kind == "g":
-                svg.text(px, yy, p, fs=12, weight=600)
-                ops = lat[p]
-                s = "clever-pq " + " / ".join(f"{v:.1f}" for _, v in ops) + " µs"
-                svg.text(px + pw, yy, s, fs=11, fill="fg3", anchor="end")
-            else:
-                lib, v = p
-                svg.text(x0 - 10, yy + bar_h / 2 + 4, lib, fs=12, fill="fg2", anchor="end")
-                svg.rect(x0, yy, sx(v) - x0, bar_h, "clever")
-                svg.text(sx(v) + 6, yy + bar_h / 2 + 4, fmt_x(v), fs=11, weight=600)
-        end_y = max(end_y, ybot + 16)
-    y = end_y + 30
-    svg.text(PAD, y, "clever-pq latency per set: KeyGen / Encaps / Decaps (ML-KEM), KeyGen / Sign / Verify (ML-DSA). libcrux is ML-KEM only.", fs=11, fill="fg3")
-    y += 17
-    svg.text(PAD, y, "15 paired rounds, -O3 native builds. Per-operation tables: BENCHMARKS.md · cleverlang.org/pq", fs=11, fill="fg3")
-    return svg.render(y + 22)
 
 
 # --------------------------------------------------------------------------- markdown
@@ -911,25 +851,25 @@ def main():
     D = load_all()
     S = overview(D)
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.svg"):  # drop charts that are no longer generated
+    for old in list(OUT.glob("*.svg")) + list(OUT.glob("*.png")):  # drop charts that are no longer generated
         old.unlink()
-    for theme in ("dark", "light"):
-        (OUT / f"geomean-overview-{theme}.svg").write_text(chart_overview(S, theme))
-        (OUT / f"slhdsa-speed-zen5-{theme}.svg").write_text(chart_speed(
-            D["cmp_zen5"], D["unh"]["platforms"]["zen5"], "AMD EPYC 9B45 (Zen 5)", theme, EXPECT_ZEN5))
-        (OUT / f"slhdsa-speed-m5-{theme}.svg").write_text(chart_speed(
-            D["cmp_m5"], D["unh"]["platforms"]["m5"], "Apple M5 Max", theme, EXPECT_M5))
-        (OUT / f"mlkem-mldsa-{theme}.svg").write_text(chart_mlkem_mldsa(D, theme))
+    html, z = chart_slh(D["cmp_zen5"], D["unh"]["platforms"]["zen5"], "AMD EPYC 9B45 (Zen 5)", "AMD EPYC Zen 5", EXPECT_ZEN5)
+    h1 = render(html, OUT / "slhdsa-zen5.png")
+    html, m = chart_slh(D["cmp_m5"], D["unh"]["platforms"]["m5"], "Apple M5 Max", "Apple M5 Max", EXPECT_M5)
+    h2 = render(html, OUT / "slhdsa-m5.png")
+    html, ml = chart_ml(D)
+    h3 = render(html, OUT / "mlkem-mldsa.png")
 
+    for name, st in (("Zen 5", z), ("M5 Max", m)):
+        print(f"SLH-DSA-SHA2-128s {name}: clever-pq hardened Sign 1T {fmt_speed(st['sign1'])}, {st['mt']}T {fmt_speed(st['signmt'])}, "
+              f"Verify {fmt_speed(st['verify'])} · no-self-checks {fmt_speed(st['nsc1'])} / {fmt_speed(st['nscmt'])}")
+    for (fam, key), lanes in ml.items():
+        print(f"{fam} {key}: " + " · ".join(f"{n} {v:.2f}×" for _, n, _, v in lanes))
     print("SLH-DSA vs fastslhdsa (geomean over 36 ops; Sign vs prevalidated 1T signer):")
     for k in ("slh_m5", "slh_zen5", "slh_zen5_std", "slh_wasm_direct", "slh_wasm_llvm"):
         s = S[k]
         print(f"  {k:16s} geomean {s['geomean']:.3f}x  range {s['min']:.2f}-{s['max']:.2f}x  faster on {s['wins']}/{s['n']}")
-    for k in ("pq_m5", "pq_zen5"):
-        print(f"ML-KEM + ML-DSA {k}:")
-        for lib, (g, n) in S[k].items():
-            print(f"  {lib:16s} geomean {g:.3f}x over {n} ops")
-    print(f"wrote {len(list(OUT.glob('*.svg')))} SVGs to {OUT.relative_to(ROOT)}/")
+    print(f"wrote {OUT.relative_to(ROOT)}/slhdsa-zen5.png (1840x{2 * h1}), slhdsa-m5.png (1840x{2 * h2}), mlkem-mldsa.png (1840x{2 * h3})")
     if "--md" in sys.argv:
         print()
         print(md_tables(D, S))

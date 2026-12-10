@@ -4,8 +4,8 @@ Current measurements of **clever-pq** against every competing library we could b
 
 **How to read the ratios.** Every ratio is a speed: **higher = faster**.
 
-- **SLH-DSA vs all libraries:** OpenSSL 1-thread median ÷ library median, so OpenSSL is `1.00×` (the multi-thread column is also relative to OpenSSL 1 thread).
-- **Everything else:** competitor time ÷ clever-pq time, so above `1.00×` means clever-pq is faster.
+- **All charts, and the SLH-DSA vs all libraries table:** OpenSSL median ÷ library median, so OpenSSL is `1.00×` and every library is compared with every other (the SLH-DSA multi-thread numbers are also relative to OpenSSL 1 thread; the ML-KEM / ML-DSA chart is the geomean over every operation).
+- **Every other table:** competitor time ÷ clever-pq time, so above `1.00×` means clever-pq is faster.
 
 **Contents**
 
@@ -18,11 +18,6 @@ Current measurements of **clever-pq** against every competing library we could b
 - [Methodology and raw logs](#methodology-and-raw-logs)
 
 ## Overview
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/geomean-overview-dark.svg">
-  <img alt="clever-pq geomean speedup across ML-KEM, ML-DSA and SLH-DSA" src="docs/charts/geomean-overview-light.svg">
-</picture>
 
 Each geomean is competitor time ÷ clever-pq time over every operation the competitor implements: KeyGen, Sign and Verify for SLH-DSA and ML-DSA, and KeyGen, Encaps and Decaps for ML-KEM. All builds here are the shipped, fault-hardened ones. Interactive versions of every chart: **[cleverlang.org/pq](https://cleverlang.org/pq)**.
 
@@ -43,17 +38,11 @@ Each geomean is competitor time ÷ clever-pq time over every operation the compe
 
 ## SLH-DSA (FIPS 205) vs all competing libraries
 
-SLH-DSA-SHA2-128s against 18 other implementations: 12 on AMD EPYC 9B45 (Zen 5) and 15 on Apple M5 Max. The method follows the `fastslhdsa` `bench/compare` harness: hedged signing, a 32-byte message, 3 interleaved rounds and pooled medians. **Speed = OpenSSL 1-thread median ÷ library median**, so OpenSSL is `1.00×` and a longer bar is faster. OpenSSL has no multi-thread signer, so the multi-thread panel is also relative to OpenSSL 1 thread.
+SLH-DSA-SHA2-128s against 18 other implementations: 12 on AMD EPYC 9B45 (Zen 5) and 15 on Apple M5 Max. The method follows the `fastslhdsa` `bench/compare` harness: hedged signing, a 32-byte message, 3 interleaved rounds and pooled medians. **Speed = OpenSSL 1-thread median ÷ library median**, so OpenSSL is `1.00×` and a longer bar is faster. OpenSSL has no multi-thread signer, so the multi-thread panel is also relative to OpenSSL 1 thread. The charts show one lane per library at its fastest configuration; the table below lists every configuration.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-zen5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s on AMD EPYC 9B45 (Zen 5): speed vs OpenSSL for clever-pq and 12 other implementations" src="docs/charts/slhdsa-speed-zen5-light.svg">
-</picture>
+<img alt="SLH-DSA-SHA2-128s on AMD EPYC 9B45 (Zen 5): speed vs OpenSSL, library to library" src="docs/charts/slhdsa-zen5.png" width="920">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-m5-dark.svg">
-  <img alt="SLH-DSA-SHA2-128s on Apple M5 Max: speed vs OpenSSL for clever-pq and 15 other implementations" src="docs/charts/slhdsa-speed-m5-light.svg">
-</picture>
+<img alt="SLH-DSA-SHA2-128s on Apple M5 Max: speed vs OpenSSL, library to library" src="docs/charts/slhdsa-m5.png" width="920">
 
 | Speed vs OpenSSL 1 thread · median | AMD EPYC 9B45 (Zen 5) | Apple M5 Max |
 |---|---:|---:|
@@ -272,10 +261,9 @@ clever-pq ships two Wasm builds: `clever_pq.wasm` from Clever's direct emitter, 
 
 ## ML-KEM (FIPS 203) vs OpenSSL, liboqs, RustCrypto and libcrux
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/mlkem-mldsa-dark.svg">
-  <img alt="ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux" src="docs/charts/mlkem-mldsa-light.svg">
-</picture>
+<img alt="ML-KEM and ML-DSA: geomean speedup vs OpenSSL for clever-pq, libcrux, liboqs and RustCrypto" src="docs/charts/mlkem-mldsa.png" width="920">
+
+The chart is library to library: each bar is the geomean of OpenSSL time ÷ library time over every ML-KEM (6) or ML-DSA (9) operation, so OpenSSL is `1.00×`. The tables below use the other ratio, competitor time ÷ clever-pq time.
 
 Median latency in µs over 15 paired rounds; competitor ÷ clever-pq ratio in brackets. On Zen 5, liboqs is marginally faster on ML-KEM-768 KeyGen (0.98×) and Encaps (0.99×). clever-pq is faster on every other ML-KEM and ML-DSA operation, on both machines.
 
