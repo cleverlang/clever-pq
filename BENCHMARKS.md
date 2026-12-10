@@ -1,247 +1,395 @@
-# clever-pq Benchmarks
+# clever-pq benchmarks
 
-Single-threaded and multi-threaded latency benchmarks of **clever-pq** (NIST FIPS 203 ML-KEM-768/1024, NIST FIPS 204 ML-DSA-44/65/87, and NIST FIPS 205 SLH-DSA all 12 parameter sets) against **OpenSSL 4.1.0**, **liboqs 0.16.0**, **RustCrypto (`ml-kem 0.3.4`, `ml-dsa 0.1.2`)**, **Cryspen `libcrux-ml-kem 0.0.11`**, and **`gakonst/fastslhdsa 0.1.0`**, across **Apple M5 Max**, **AMD EPYC 9B45 (Zen 5)**, and **WebAssembly** (`clever wasm --direct` vs LLVM SIMD128).
+Current measurements of **clever-pq** against every competing library we could build, for all three NIST post-quantum standards. Interactive charts are at **[cleverlang.org/pq](https://cleverlang.org/pq)**. Every number here is parsed from a raw log in [`bench/results/`](bench/results/) by [`tools/gen_charts.py`](tools/gen_charts.py), which also draws every chart.
 
-## NIST FIPS 205 (SLH-DSA) vs `fastslhdsa 0.1.0`
+**How to read the ratios.** Every ratio is a speed: **higher = faster**.
 
-All SLH-DSA benchmarks compare unified `dist/clever_pq.{c,wasm,llvm.wasm}` against `fastslhdsa 0.1.0` (`12003f01c43f`), **hardened vs hardened** (pure mode, empty context, deterministic, 64-byte messages, 5 paired alternating rounds with byte-for-byte pre-verification before timing). Ratios above `1.00×` favor Clever (`fastslhdsa / Clever`; Sign compares against `fastslhdsa`'s prevalidated 1-thread 0-cache-layer signer, with one-shot noted separately).
+- **SLH-DSA vs all libraries:** speed relative to the fastest **rust-pq** configuration, which is `1.00×`.
+- **Everything else:** competitor time ÷ clever-pq time, so above `1.00×` means clever-pq is faster.
 
-### SLH-DSA Summary Scorecard (all 12 parameter sets, 36 operations/target — unified `dist/`)
+**Contents**
 
-| Target | Raw Log | Wins / Ties / Losses | Speedup Range | Geomean |
-|---|---|---:|---:|---:|
-| **Apple M5 Max (1T, `-O3 -mcpu=native`)** | [slhdsa-m5-w4-5r.txt](bench/results/slhdsa-m5-w4-5r.txt) | **36 / 0 / 0** | **1.14× – 1.64×** (**1.53×** 1-shot Sign) | **1.334×** |
-| **Apple M5 Max Multi-Thread Signer (144 configs)** | [slhdsa-m5-parallel-w4.txt](bench/results/slhdsa-m5-parallel-w4.txt) | **139 W / 5 P / 0 L** | `143/144` faster medians; `128f` 16T **0.285 ms (1.14×)** | — |
-| **WebAssembly Direct Verified Emitter (`--direct`, 0 LLVM)** | [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt) | **36 / 0 / 0** | **1.54× – 3.45×** | **2.191×** |
-| **WebAssembly LLVM SIMD128 (`907 KB`, Node `--no-maglev`)** | [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt) | **36 / 0 / 0** | **1.54× – 2.54×** | **1.947×** |
-| **AMD EPYC 9B45 Zen 5 (`clevergcp`, CPU 2, `-O3 -march=native`)** | [slhdsa-zen5-w6-5r.txt](bench/results/slhdsa-zen5-w6-5r.txt) | **36 / 0 / 0** (rev) · **36 / 0 / 0** (std) | **1.02× – 1.19×** (rev) / **1.02× – 1.19×** (std) | **1.093×** (rev) / **1.092×** (std) |
+- [Overview](#overview)
+- [SLH-DSA (FIPS 205) vs all competing libraries](#slh-dsa-fips-205-vs-all-competing-libraries)
+- [SLH-DSA: all 12 parameter sets, multi-thread Signer and WebAssembly](#slh-dsa-all-12-parameter-sets-multi-thread-signer-and-webassembly)
+- [ML-KEM (FIPS 203)](#ml-kem-fips-203-vs-openssl-liboqs-rustcrypto-and-libcrux)
+- [ML-DSA (FIPS 204)](#ml-dsa-fips-204-vs-openssl-liboqs-and-rustcrypto)
+- [WebAssembly](#webassembly)
+- [Methodology and raw logs](#methodology-and-raw-logs)
 
-### Apple M5 Max Single-Thread (`-O3 -mcpu=native`, 5 paired rounds, Wave 4)
+## Overview
 
-| Parameter Set | KeyGen (Clever vs fast) | Sign hardened (Clever vs fast signer) | Verify (Clever vs fast) |
-|---|---:|---:|---:|
-| **SHA2-128s** | **3.89 vs 4.63 ms (1.19×)** | **55.21 vs 65.37 ms (1.19×)** | **33.3 vs 39.6 µs (1.19×)** |
-| **SHA2-128f** | **61.2 vs 72.3 µs (1.19×)** | **3.01 vs 3.56 ms (1.18×)** | **92.9 vs 114.1 µs (1.23×)** |
-| **SHA2-192s** | **5.84 vs 6.69 ms (1.14×)** | **114.6 vs 145.8 ms (1.27×)** | **60.7 vs 81.2 µs (1.34×)** |
-| **SHA2-192f** | **91.4 vs 105.6 µs (1.15×)** | **5.40 vs 6.69 ms (1.24×)** | **153.8 vs 194.0 µs (1.26×)** |
-| **SHA2-256s** | **3.87 vs 4.81 ms (1.24×)** | **108.5 vs 148.2 ms (1.36×)** | **87.7 vs 112.2 µs (1.28×)** |
-| **SHA2-256f** | **243.5 vs 284.4 µs (1.16×)** | **10.78 vs 13.43 ms (1.25×)** | **164.7 vs 208.9 µs (1.27×)** |
-| **SHAKE-128s** | **14.60 vs 21.22 ms (1.45×)** | **212.7 vs 302.4 ms (1.43×)** | **119.4 vs 190.8 µs (1.60×)** |
-| **SHAKE-128f** | **243.1 vs 335.8 µs (1.38×)** | **12.01 vs 16.57 ms (1.38×)** | **337.3 vs 552.9 µs (1.64×)** |
-| **SHAKE-192s** | **21.52 vs 29.76 ms (1.40×)** | **380.5 vs 520.3 ms (1.37×)** | **173.4 vs 269.0 µs (1.55×)** |
-| **SHAKE-192f** | **361.1 vs 470.4 µs (1.31×)** | **19.30 vs 25.66 ms (1.33×)** | **497.4 vs 787.7 µs (1.58×)** |
-| **SHAKE-256s** | **14.19 vs 19.95 ms (1.41×)** | **343.3 vs 476.2 ms (1.39×)** | **259.0 vs 407.9 µs (1.57×)** |
-| **SHAKE-256f** | **910.9 vs 1263.1 µs (1.39×)** | **37.53 vs 51.56 ms (1.37×)** | **514.8 vs 818.2 µs (1.59×)** |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/geomean-overview-dark.svg">
+  <img alt="clever-pq geomean speedup across ML-KEM, ML-DSA and SLH-DSA" src="docs/charts/geomean-overview-light.svg">
+</picture>
 
-### AMD EPYC 9B45 Zen 5 (`clevergcp`, Clang 23.1.5 `-O3 -march=native`, CPU 2, 5 paired rounds, Wave 6)
+Each geomean is competitor time ÷ clever-pq time over every operation the competitor implements: KeyGen, Sign and Verify for SLH-DSA and ML-DSA, and KeyGen, Encaps and Decaps for ML-KEM. All builds here are the shipped, fault-hardened ones. Interactive versions of every chart: **[cleverlang.org/pq](https://cleverlang.org/pq)**.
 
-Raw log (both reversed-link unbiased control and standard link order against unified `dist/clever_pq.c`): [slhdsa-zen5-w6-5r.txt](bench/results/slhdsa-zen5-w6-5r.txt) (prior logs: [Wave 5](bench/results/slhdsa-zen5-w5-5r.txt), [Wave 4](bench/results/slhdsa-zen5-w4-5r.txt)).
+| Suite | Hardware | Compared against | Geomean speedup |
+|---|---|---|---:|
+| SLH-DSA, 12 sets | Apple M5 Max | fastslhdsa 0.1.0 (36/36 ops faster, 1.15–1.64×) | **1.33×** |
+| SLH-DSA, 12 sets | AMD EPYC 9B45 (Zen 5) | fastslhdsa 0.1.0 (36/36 ops faster, 1.02–1.19×) | **1.09×** |
+| SLH-DSA, 12 sets | WebAssembly (direct emitter) | fastslhdsa 0.1.0 (36/36 ops faster, 1.54–3.45×) | **2.19×** |
+| SLH-DSA, 12 sets | WebAssembly (LLVM SIMD128) | fastslhdsa 0.1.0 (36/36 ops faster, 1.54–2.54×) | **1.95×** |
+| ML-KEM + ML-DSA | Apple M5 Max | OpenSSL 4.1.0 (15 ops) | **3.74×** |
+| ML-KEM + ML-DSA | Apple M5 Max | liboqs 0.16.0 (15 ops) | **1.97×** |
+| ML-KEM + ML-DSA | Apple M5 Max | RustCrypto (15 ops) | **5.57×** |
+| ML-KEM | Apple M5 Max | libcrux 0.0.11 (6 ops) | **1.50×** |
+| ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | OpenSSL 4.1.1 (15 ops) | **2.79×** |
+| ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | liboqs 0.16.0 (15 ops) | **1.07×** |
+| ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | RustCrypto (15 ops) | **10.99×** |
+| ML-KEM | AMD EPYC 9B45 (Zen 5) | libcrux 0.0.11 (6 ops) | **1.46×** |
 
-- **Reversed-link control (unbiased):** **36/36 wins, 0 ties, 0 losses (`1.020× – 1.190×`, `1.093×` geomean)** — 18–0 SHA-2 sweep (`1.02× – 1.16×` vs signer, up to `1.18×` one-shot) and 18–0 SHAKE sweep (`1.04× – 1.19×`).
-- **Standard link order:** **36/36 wins, 0 ties, 0 losses (`1.016× – 1.188×`, `1.092×` geomean)** — identical to reversed within 0.15% (zero link-order artifact).
-- Powered by zero-spill AVX-512 `@hw` primitives in CleverLang: fused 16-compression `sha256x32WotsN16/24/32` and `sha256x32StepN16/24/32` with a ping-pong 8-round `R32..63` loop (`xchgq blk, both`, shrinking all six kernels to `12.8–13.7 KB` safely below Zen 5's 16 KB Op-Cache cliff), 2-chain ROB-interleaved `keccakP1600x8WotsPairN16/24/32`, zero-copy `sha512x16StepN24/32` (`vpshldq` + direct `p0`/`p1`), ZMM-column zero-transpose FORS (`vpermt2d`), inline constant-time WOTS+ capture (`SlhZenWotsCap`), and 32-lane (`N=24, 32`) / hoisted 16-lane (`N=16`) public Verify refill.
+## SLH-DSA (FIPS 205) vs all competing libraries
 
-| Parameter Set | KeyGen (Clever vs fast, rev) | Sign hardened (Clever vs fast signer, rev) | Verify (Clever vs fast, rev) |
-|---|---:|---:|---:|
-| **SHA2-128s** | **2.01 vs 2.05 ms (1.02×)** | **28.88 vs 29.73 ms (1.03× / 1.09× 1-shot)** | **27.4 vs 28.4 µs (1.04×)** |
-| **SHA2-128f** | **35.5 vs 38.0 µs (1.07×)** | **1.73 vs 1.99 ms (1.15×)** | **74.3 vs 78.6 µs (1.06×)** |
-| **SHA2-192s** | **3.02 vs 3.15 ms (1.04×)** | **62.88 vs 67.34 ms (1.07× / 1.11× 1-shot)** | **58.6 vs 67.0 µs (1.14×)** |
-| **SHA2-192f** | **52.9 vs 57.7 µs (1.09×)** | **3.07 vs 3.57 ms (1.16×)** | **137.8 vs 149.7 µs (1.09×)** |
-| **SHA2-256s** | **2.02 vs 2.11 ms (1.04×)** | **60.88 vs 70.55 ms (1.16× / 1.18× 1-shot)** | **80.6 vs 91.5 µs (1.14×)** |
-| **SHA2-256f** | **130.1 vs 142.4 µs (1.09×)** | **5.99 vs 6.97 ms (1.16×)** | **148.2 vs 164.2 µs (1.11×)** |
-| **SHAKE-128s** | **6.60 vs 7.23 ms (1.10×)** | **94.54 vs 103.16 ms (1.09× / 1.16× 1-shot)** | **77.5 vs 88.7 µs (1.14×)** |
-| **SHAKE-128f** | **103.8 vs 113.4 µs (1.09×)** | **5.21 vs 5.67 ms (1.09×)** | **200.9 vs 239.1 µs (1.19×)** |
-| **SHAKE-192s** | **9.65 vs 10.58 ms (1.10×)** | **167.79 vs 179.92 ms (1.07× / 1.13× 1-shot)** | **110.9 vs 121.8 µs (1.10×)** |
-| **SHAKE-192f** | **151.4 vs 165.7 µs (1.09×)** | **8.36 vs 9.04 ms (1.08×)** | **294.1 vs 332.7 µs (1.13×)** |
-| **SHAKE-256s** | **6.37 vs 6.78 ms (1.07×)** | **151.04 vs 156.83 ms (1.04× / 1.08× 1-shot)** | **161.0 vs 177.8 µs (1.10×)** |
-| **SHAKE-256f** | **398.5 vs 424.9 µs (1.07×)** | **16.49 vs 17.36 ms (1.05×)** | **313.2 vs 350.4 µs (1.12×)** |
+SLH-DSA-SHA2-128s against 18 other implementations: 12 on AMD EPYC 9B45 (Zen 5) and 15 on Apple M5 Max. The method follows the `fastslhdsa` `bench/compare` harness: hedged signing, a 32-byte message, 3 interleaved rounds and pooled medians. **Speed = fastest rust-pq median ÷ library median**, so rust-pq is `1.00×` and a longer bar is faster.
 
-### SLH-DSA WebAssembly (Node v24.14.1 `--no-maglev`, 5 paired rounds, Wave 4)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-zen5-dark.svg">
+  <img alt="SLH-DSA-SHA2-128s speed on AMD EPYC 9B45 (Zen 5) relative to rust-pq" src="docs/charts/slhdsa-speed-zen5-light.svg">
+</picture>
 
-Raw log: [slhdsa-wasm-w4-5r.txt](bench/results/slhdsa-wasm-w4-5r.txt).
-- **Direct verified emitter (`dist/clever_pq.wasm`, 0 LLVM!):** **36–0 sweep** (`SHA2` **2.38× – 3.45×**, `SHAKE` **1.54× – 1.75×**, **`2.191×` geomean** — faster than LLVM on all 36 cells!).
-- **LLVM SIMD128 (`dist/clever_pq.llvm.wasm`, 907 KB total for ML-KEM + ML-DSA + SLH-DSA):** **36–0 sweep** (`SHA2` **2.06× – 2.54×**, `SHAKE` **1.54× – 1.71×**, **`1.947×` geomean**).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/slhdsa-speed-m5-dark.svg">
+  <img alt="SLH-DSA-SHA2-128s speed on Apple M5 Max relative to rust-pq" src="docs/charts/slhdsa-speed-m5-light.svg">
+</picture>
 
-### SLH-DSA Multi-Thread Cached Signer (`bindings/c/clever_pq_signer.c`, Apple M5 Max, Wave 4)
+**Fault-hardened vs no self-checks.** Only clever-pq and fastslhdsa sign **fault-hardened**. Before releasing a signature they compute the roots twice, compare them with PK.root and verify the finished signature, which roughly doubles signing time. To compare like with like against the unhardened libraries, each machine also has rows for a **benchmark-only clever-pq build without these self-checks**. fastslhdsa publishes the same kind of build. This build is never shipped: clever-pq's public API, bindings and `dist/` always sign fault-hardened, and there is no unhardened path. Removing the self-checks makes clever-pq's signing 1.86–2.08× faster in the same run. Every signature it produced was checked by the unmodified hardened clever-pq and by OpenSSL. KeyGen and Verify have no self-checks, so their rows are the shipped code.
 
-Raw 144-config before→after log: [slhdsa-m5-parallel-w4.txt](bench/results/slhdsa-m5-parallel-w4.txt). Single dependency-driven pool epoch per signature + 4-leaf `f` tiles + startup Super/P-core SHAKE selection achieved **139 strict 95% CI wins, 5 parity, 0 losses across all 144 configs (`143/144` faster paired medians)**: `sha2_128f` 16T L=2 **0.285 vs 0.322 ms (1.139×)**, `sha2_192f` 16T L=2 **0.487 vs 0.527 ms (1.088×)**, `sha2_128s` 16T L=2 **3.08 vs 3.61 ms (1.180×)**, `shake_256s` 16T L=2 **29.27 vs 40.66 ms (1.395×)** (all 8 sanitizer combos & 3,120 ACVP assertions passed).
-
----
-
-## ML-KEM & ML-DSA: Zen 5 and M5 Max (15 paired rounds)
-
-Zen 5 latencies improved **1.35–2.28×** by the median of the paired ratios. Clever had the lowest median for **13 of 15 operations** against the tested libraries. Liboqs led ML-KEM-768 KeyGen (5.93 vs 6.06 µs) and Encaps (6.53 vs 6.58 µs). The M5 Max retained **51 of 51 head-to-head wins** on both runs. Its ML-DSA-87 Verify paired latency rose 3.5% in the first run and 0.2% in the repeat. The largest paired slowdown in the repeat was 0.24%.
-
-The table gives the median latency for each build on the first run. The raw logs also report the median of the per-round baseline-to-candidate ratios. [Zen 5 raw log](bench/results/native-zen5-15r.txt), [M5 Max raw log](bench/results/native-m5-15r.txt), [M5 Max repeat](bench/results/native-m5-repeat-15r.txt).
-
-| Operation | Zen 5 baseline → candidate (µs) | M5 Max baseline → candidate (µs) |
+| | AMD EPYC 9B45 (Zen 5) | Apple M5 Max |
 |---|---:|---:|
-| ML-KEM-768 KeyGen | 8.23 → **6.06** | 4.94 → **4.87** |
-| ML-KEM-768 Encaps | 8.91 → **6.58** | 5.71 → **5.36** |
-| ML-KEM-768 Decaps | 9.75 → **7.06** | 6.36 → **6.22** |
-| ML-KEM-1024 KeyGen | 13.06 → **7.80** | 7.89 → **7.72** |
-| ML-KEM-1024 Encaps | 14.16 → **8.74** | 8.60 → **8.57** |
-| ML-KEM-1024 Decaps | 15.41 → **9.44** | 9.62 → **9.51** |
-| ML-DSA-44 KeyGen | 22.78 → **10.86** | 12.82 → **11.27** |
-| ML-DSA-44 Sign | 81.90 → **39.21** | 41.49 → **41.73** |
-| ML-DSA-44 Verify | 23.07 → **12.27** | 11.77 → **11.82** |
-| ML-DSA-65 KeyGen | 45.69 → **20.06** | 29.38 → **18.45** |
-| ML-DSA-65 Sign | 124.48 → **62.58** | 63.41 → **62.89** |
-| ML-DSA-65 Verify | 31.26 → **19.30** | 17.78 → **17.80** |
-| ML-DSA-87 KeyGen | 52.87 → **28.72** | 32.66 → **29.33** |
-| ML-DSA-87 Sign | 132.65 → **65.77** | 79.38 → **78.52** |
-| ML-DSA-87 Verify | 51.35 → **29.47** | 30.76 → **30.82** |
+| **Sign 1T, no self-checks** (clever-pq Signer, benchmark-only) | **1.77×** · 11.58 ms | **1.15×** · 23.24 ms |
+| **Sign multi-thread, no self-checks** (clever-pq Signer, benchmark-only) | **1.31×** · 2.55 ms (8T) | **1.34×** · 1.62 ms (16T) |
+| Sign 1T, fault-hardened clever-pq Signer | 0.88× · 23.18 ms (1.01× vs uncached rust-pq) | 0.60× · 44.48 ms (0.70× vs uncached rust-pq) |
+| Sign 1T, fault-hardened fastslhdsa Signer | 0.86× · 23.82 ms | 0.49× · 54.70 ms |
+| Verify 1T, clever-pq | **1.30×** · 27.1 µs (fastest) | 0.98× · 32.1 µs (rust-pq 31.6 µs) |
+| KeyGen 1T, clever-pq | **1.50×** · 2.02 ms (fastest) | **1.05×** · 3.96 ms (fastest) |
+| `1.00×` baseline (Sign 1T / Sign MT / Verify) | rust-pq top-tree cache 20.47 ms / rust-pq parallel top-tree cache 3.36 ms / rust-pq 35.3 µs | rust-pq top-tree cache 26.83 ms / rust-pq parallel 2.17 ms / rust-pq 31.6 µs |
 
-### Build and verification
+- **The benchmark-only build leads.** Without self-checks, clever-pq signs faster than every library on both machines, against rust-pq's fastest cached and parallel modes. This includes fastslhdsa's own benchmark-only build on M5: 1.15× vs 1.00× at 1T, and 1.34× vs 1.17× at 16T.
+- **The shipped hardened build.** clever-pq is the fastest fault-hardened signer on both machines. On Zen 5 it matches uncached rust-pq (1.01×). The unhardened rust-pq is faster than the hardened clever-pq Signer in every configuration except uncached 1-thread signing on Zen 5. On M5, unhardened PyCryptodome is also faster at 1T.
 
-- AMD EPYC 9B45, Clang 23.1.5, `-O3 -march=native`, pinned to logical CPU 3. The baseline was rebuilt from `2c87cbe` using the same CleverLang compiler (`86576ef0`). OpenSSL 4.1.1 came from the host, liboqs 0.16.0 was built with its x86-64 dispatch enabled, and the Rust competitors used `-C target-cpu=native`.
-- Apple M5 Max, Apple Clang 21, `-O3 -mcpu=native`. The baseline was the C artifact from `2c87cbe`. The candidate used the narrow matrix, NTT, multiply and mask kernels on this host, with vectorized ExpandS rejection. The competitors match the baseline run below.
-- The C distribution chooses its wide profile at compile time when the required AVX-512 features are enabled. The alternate profile uses the tuned Arm paths. Native Zen 5 passed all 640 ACVP vectors with and without `CLEVER_NO_HW`. Native M5 Max, ASan/UBSan, direct Wasm, and LLVM SIMD128 each passed all 1,085 assertions. The full verification gate confirmed all 31 strict no-abort obligations, zero trap sites and a clean `Secret` audit.
-- Zen 5 disassembly confirmed spill-free Keccak round loops using `vpternlogq` and `vprolq`. The Arm x4 permutation lowered to two SHA-3 vector loops. The standalone permutation had no round spills, and Apple Clang emitted a few vector spills when inlining it into the eta sampler.
-- Run the native comparison with `bench/pair.sh BASELINE_DIST CANDIDATE_DIST 15` after building the Rust competitors. Set `OSSL_PREFIX`, `OQS_PREFIX`, `RUST_PQ_LIB`, and `BENCH_CPU` for the host as needed.
+The no-self-checks rows come from a separate interleaved run on the same machine. In that run the hardened clever-pq builds re-measured within 0.1% of the times below on Zen 5, and 4–9% slower on M5, so the M5 no-self-checks speeds are conservative. Cells show the median, then speed vs the rust-pq baseline of that column. † marks SPHINCS+ round 3.1 code, which has the same cost structure as FIPS 205 but is not byte-compatible.
 
-## Apple M5 Max baseline at `2c87cbe`
+### AMD EPYC 9B45 (Zen 5)
 
-### Hardware & Build Environment
+| Library | Hardened | Sign 1T | Sign 8T | Verify | KeyGen |
+|---|:-:|---:|---:|---:|---:|
+| **clever-pq Signer, no self-checks (benchmark-only)** |  | **11.58 ms (1.77×)** | **2.55 ms (1.31×)** | — | — |
+| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **15.43 ms (1.33×)** | — | — | — |
+| rust-pq, top-tree cache |  | 20.47 ms (1.00×) | — | — | — |
+| **clever-pq Signer** | ✓ | **23.18 ms (0.88×)** | **5.10 ms (0.66×)** | — | — |
+| rust-pq |  | 23.47 ms (0.87×) | — | 35.3 µs (1.00×) | 3.02 ms (1.00×) |
+| fastslhdsa Signer | ✓ | 23.82 ms (0.86×) | 5.39 ms (0.62×) | — | — |
+| **clever-pq one-shot** | ✓ | **28.90 ms (0.71×)** | — | **27.1 µs (1.30×)** | **2.02 ms (1.50×)** |
+| fastslhdsa one-shot | ✓ | 31.43 ms (0.65×) | — | 28.4 µs (1.24×) | 2.05 ms (1.47×) |
+| Fluhrer parallel-sphincsplus |  | 48.56 ms (0.42×) | 8.60 ms (0.39×) | 81.6 µs (0.43×) | 6.42 ms (0.47×) |
+| conduition, root-tree cache |  | 52.11 ms (0.39×) | — | — | — |
+| conduition |  | 59.93 ms (0.34×) | — | 272 µs (0.13×) | 7.94 ms (0.38×) |
+| SPHINCS+ sha2-avx2 † |  | 99.52 ms (0.21×) | — | 154 µs (0.23×) | 13.15 ms (0.23×) |
+| OpenSSL |  | 111.9 ms (0.18×) | — | 113 µs (0.31×) | 14.55 ms (0.21×) |
+| PQClean avx2 † |  | 125.1 ms (0.16×) | — | 206 µs (0.17×) | 16.77 ms (0.18×) |
+| RustCrypto slh-dsa |  | 158.6 ms (0.13×) | — | 152 µs (0.23×) | 19.84 ms (0.15×) |
+| fips205 |  | 208.7 ms (0.10×) | — | 208 µs (0.17×) | 27.01 ms (0.11×) |
+| CIRCL |  | 252.0 ms (0.08×) | — | 242 µs (0.15×) | 33.09 ms (0.09×) |
+| liboqs |  | 313.1 ms (0.07×) | — | 314 µs (0.11×) | 41.08 ms (0.07×) |
+| slhdsa-c |  | 314.2 ms (0.07×) | — | 295 µs (0.12×) | 41.16 ms (0.07×) |
+| rust-pq parallel, top-tree cache |  | — | 3.36 ms (1.00×) | — | — |
+| rust-pq parallel |  | — | 3.99 ms (0.84×) | — | — |
+| conduition multithread |  | — | 32.86 ms (0.10×) | — | — |
 
-- **CPU**: Apple M5 Max (arm64, ARMv8.2-A + NEON + SHA3)
-- **OS**: macOS (Darwin 27.3.0)
-- **Clever compiler**: CleverLang PR #31 at `6a4e1a96`, `CLEVER_TV=strict`, `--require-noabort` (31/31 `@noabort(strict)` exports, 0 trap sites, 0 `unsafe`, 0 `__builtin_trap`)
-- **C compiler**: Apple Clang (`-O3 -mcpu=native`)
-- **Competitors**:
-  - **OpenSSL 4.1.0** (`/opt/homebrew/opt/openssl@4`, Homebrew prebuilt arm64 bottle)
-  - **liboqs 0.16.0** (`/opt/homebrew/opt/liboqs`, Homebrew prebuilt arm64 bottle — `OQS_ENABLE_KEM_ml_kem_{768,1024}_aarch64=1` and `OQS_ENABLE_SIG_ml_dsa_{44,65,87}_aarch64=1` enabled; note `OQS_USE_ARM_SHA3_INSTRUCTIONS` is undefined in the Homebrew bottle, so its Keccak uses portable/NEON-2x rather than ARMv8.2 `EOR3`/`XAR`/`BCAX`)
-  - **RustCrypto** `ml-kem = 0.3.4` & `ml-dsa = 0.1.2` (built from source in `bench/rust/` with `RUSTFLAGS="-C target-cpu=native" cargo build --release`, `opt-level=3`, `lto=true`, `codegen-units=1`)
-  - **Cryspen `libcrux-ml-kem = 0.0.11`** (built from source in `bench/rust/` with `RUSTFLAGS="-C target-cpu=native" cargo build --release`, NEON `simd128` auto-enabled on aarch64)
-- **Wasm runtime**: Node.js v24.14.1 (`--no-maglev`, TurboFan only)
+### Apple M5 Max
 
-## Fairness & Methodology
+| Library | Hardened | Sign 1T | Sign 16T | Verify | KeyGen |
+|---|:-:|---:|---:|---:|---:|
+| **clever-pq Signer, no self-checks (benchmark-only)** |  | **23.24 ms (1.15×)** | **1.62 ms (1.34×)** | — | — |
+| rust-pq, top-tree cache |  | 26.83 ms (1.00×) | — | — | — |
+| fastslhdsa Signer, no self-checks (benchmark-only) |  | 26.95 ms (1.00×) | 1.85 ms (1.17×) | — | — |
+| rust-pq |  | 31.01 ms (0.87×) | — | 31.6 µs (1.00×) | 4.14 ms (1.00×) |
+| **clever-pq one-shot, no self-checks (benchmark-only)** |  | **32.12 ms (0.84×)** | — | — | — |
+| fastslhdsa one-shot, no self-checks (benchmark-only) |  | 36.46 ms (0.74×) | — | — | — |
+| PyCryptodome |  | 40.56 ms (0.66×) | — | 457 µs (0.07×) | 5.22 ms (0.79×) |
+| **clever-pq Signer** | ✓ | **44.48 ms (0.60×)** | **3.09 ms (0.70×)** | — | — |
+| RustCrypto slh-dsa |  | 53.27 ms (0.50×) | — | 54.2 µs (0.58×) | 7.04 ms (0.59×) |
+| fastslhdsa Signer | ✓ | 54.70 ms (0.49×) | 3.64 ms (0.60×) | — | — |
+| BoringSSL |  | 56.68 ms (0.47×) | — | 53.7 µs (0.59×) | 7.39 ms (0.56×) |
+| **clever-pq one-shot** | ✓ | **57.62 ms (0.47×)** | — | **32.1 µs (0.98×)** | **3.96 ms (1.05×)** |
+| OpenSSL |  | 58.45 ms (0.46×) | — | 59.1 µs (0.53×) | 7.62 ms (0.54×) |
+| fastslhdsa one-shot | ✓ | 72.20 ms (0.37×) | — | 38.5 µs (0.82×) | 4.69 ms (0.88×) |
+| wolfSSL |  | 77.36 ms (0.35×) | — | 76.2 µs (0.41×) | 10.29 ms (0.40×) |
+| conduition, root-tree cache |  | 97.98 ms (0.27×) | — | — | — |
+| Botan |  | 105.4 ms (0.25×) | — | 112 µs (0.28×) | 13.85 ms (0.30×) |
+| CIRCL |  | 105.7 ms (0.25×) | — | 105 µs (0.30×) | 13.66 ms (0.30×) |
+| conduition |  | 113.4 ms (0.24×) | — | 230 µs (0.14×) | 14.95 ms (0.28×) |
+| slhdsa-c |  | 232.1 ms (0.12×) | — | 239 µs (0.13×) | 30.07 ms (0.14×) |
+| liboqs |  | 235.3 ms (0.11×) | — | 237 µs (0.13×) | 30.75 ms (0.13×) |
+| SPHINCS+ ref † |  | 283.5 ms (0.09×) | — | 278 µs (0.11×) | 36.93 ms (0.11×) |
+| PQClean clean † |  | 291.9 ms (0.09×) | — | 294 µs (0.11×) | 39.04 ms (0.11×) |
+| fips205 |  | 508.1 ms (0.05×) | — | 487 µs (0.06×) | 65.88 ms (0.06×) |
+| rust-pq parallel |  | — | 2.17 ms (1.00×) | — | — |
+| rust-pq parallel, top-tree cache |  | — | 2.31 ms (0.94×) | — | — |
+| conduition multithread |  | — | 61.82 ms (0.04×) | — | — |
 
-- **11 paired alternating rounds** per row under host lock (`tools/heavy.sh`); table reports the **median** across rounds. Even rounds run Clever first; odd rounds run competitors in reverse order.
-- **Byte-for-byte pre-verification before timing**:
-  - For ML-KEM-768 and ML-KEM-1024, KeyGen (`ek`, `dk`), Encaps (`ct`, `ss`), and Decaps (`ss`) are verified byte-identical across Clever, liboqs, RustCrypto, and libcrux, and OpenSSL decapsulation is cross-verified against Clever's ciphertext.
-  - For ML-DSA-44, ML-DSA-65, and ML-DSA-87, **Sign cycles over 64 distinct 64-byte messages in deterministic mode** (all-zero `rnd`: `OSSL_SIGNATURE_PARAM_DETERMINISTIC=1` for OpenSSL, zero RNG callback via `OQS_randombytes_custom_algorithm` for liboqs, zero `rnd` for Clever and RustCrypto). Every single one of the 64 signatures is verified byte-identical (`memcmp`) across all four implementations before timing, guaranteeing identical rejection-sampling attempt counts across all competitors.
-  - Every Verify call checks `ok == true` inside the loop.
-- **Disclosed caveats**:
-  - OpenSSL 4.1.0 and liboqs 0.16.0 are Homebrew prebuilt arm64 bottles rather than compiled from source with `-mcpu=native` (their build flags are noted above).
-  - OpenSSL KeyGen (`EVP_PKEY_Q_keygen`) draws seed entropy from OpenSSL's CSPRNG (~0.2–0.5 us overhead relative to 15–100 us KeyGen), whereas Clever, liboqs (`*_derand` / custom RNG), RustCrypto (`*_internal`), and libcrux (`*_internal`) take caller-supplied seeds.
-  - Conversely, OpenSSL Encaps, Decaps, Sign, and Verify operate on **pre-parsed `EVP_PKEY` handles** constructed outside the timed loop (zero key deserialization cost), whereas Clever, liboqs, RustCrypto, and libcrux deserialize raw FIPS 203/204 byte keys on every call. This favors OpenSSL on Encaps, Decaps, Sign, and Verify.
-  - A **win** is `ratio >= 1.05x`, a **tie** is `0.95x < ratio < 1.05x`, and a **loss** is `ratio <= 0.95x` (`ratio = competitor / Clever`; higher = Clever faster).
+Structured results with min / p10 / p90, per-library build flags and cross-verification: [Zen 5 JSON](bench/results/slhdsa-compare-zen5.json) · [M5 Max JSON](bench/results/slhdsa-compare-m5.json) · [no-self-checks JSON](bench/results/slhdsa-unhardened-bench.json) (includes the exact patches).
 
-## Native Head-to-Head Results (11 rounds, `-O3 -mcpu=native`)
+## SLH-DSA: all 12 parameter sets, multi-thread Signer and WebAssembly
 
-Raw log: [`bench/results/native-r3-11r.txt`](bench/results/native-r3-11r.txt).
+clever-pq vs fastslhdsa 0.1.0, both fault-hardened on every row. Settings: pure mode, empty context, deterministic signing, 64-byte messages, 5 paired alternating rounds, and byte-for-byte pre-verification before timing. Sign compares against fastslhdsa's prevalidated 1-thread signer, which is faster than its one-shot API. Ratio = fastslhdsa time ÷ clever-pq time.
 
-### NIST FIPS 203 — ML-KEM-768 & ML-KEM-1024
+| Target | Faster on | Range | Geomean |
+|---|---:|---:|---:|
+| Apple M5 Max | 36/36 | 1.15–1.64× | **1.33×** |
+| AMD EPYC 9B45 (Zen 5) | 36/36 | 1.02–1.19× | **1.09×** |
+| WebAssembly, direct emitter | 36/36 | 1.54–3.45× | **2.19×** |
+| WebAssembly, LLVM SIMD128 | 36/36 | 1.54–2.54× | **1.95×** |
 
-| Operation | Clever | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
+Absolute numbers differ slightly from the SHA2-128s comparison above, which uses hedged signing and 32-byte messages.
+
+### Apple M5 Max
+
+| Parameter set | KeyGen | Sign | Verify |
+|---|---:|---:|---:|
+| SLH-DSA-SHA2-128s | 3.89 ms vs 4.63 ms (**1.19×**) | 55.21 ms vs 65.37 ms (**1.18×**) | 33.3 µs vs 39.6 µs (**1.19×**) |
+| SLH-DSA-SHA2-128f | 61.1 µs vs 72.3 µs (**1.18×**) | 3.01 ms vs 3.56 ms (**1.18×**) | 92.9 µs vs 114 µs (**1.23×**) |
+| SLH-DSA-SHA2-192s | 5.84 ms vs 6.69 ms (**1.15×**) | 114.6 ms vs 145.8 ms (**1.27×**) | 60.7 µs vs 81.2 µs (**1.34×**) |
+| SLH-DSA-SHA2-192f | 91.4 µs vs 106 µs (**1.15×**) | 5.40 ms vs 6.69 ms (**1.24×**) | 154 µs vs 194 µs (**1.26×**) |
+| SLH-DSA-SHA2-256s | 3.87 ms vs 4.81 ms (**1.24×**) | 108.5 ms vs 148.2 ms (**1.37×**) | 87.7 µs vs 112 µs (**1.28×**) |
+| SLH-DSA-SHA2-256f | 243 µs vs 284 µs (**1.17×**) | 10.78 ms vs 13.43 ms (**1.25×**) | 165 µs vs 209 µs (**1.27×**) |
+| SLH-DSA-SHAKE-128s | 14.60 ms vs 21.22 ms (**1.45×**) | 212.7 ms vs 302.4 ms (**1.42×**) | 119 µs vs 191 µs (**1.60×**) |
+| SLH-DSA-SHAKE-128f | 243 µs vs 336 µs (**1.38×**) | 12.01 ms vs 16.57 ms (**1.38×**) | 337 µs vs 553 µs (**1.64×**) |
+| SLH-DSA-SHAKE-192s | 21.52 ms vs 29.76 ms (**1.38×**) | 380.5 ms vs 520.3 ms (**1.37×**) | 173 µs vs 269 µs (**1.55×**) |
+| SLH-DSA-SHAKE-192f | 361 µs vs 470 µs (**1.30×**) | 19.30 ms vs 25.66 ms (**1.33×**) | 497 µs vs 788 µs (**1.58×**) |
+| SLH-DSA-SHAKE-256s | 14.19 ms vs 19.95 ms (**1.41×**) | 343.3 ms vs 476.2 ms (**1.39×**) | 259 µs vs 408 µs (**1.57×**) |
+| SLH-DSA-SHAKE-256f | 911 µs vs 1.26 ms (**1.39×**) | 37.53 ms vs 51.56 ms (**1.37×**) | 515 µs vs 818 µs (**1.59×**) |
+
+### AMD EPYC 9B45 (Zen 5)
+
+| Parameter set | KeyGen | Sign | Verify |
+|---|---:|---:|---:|
+| SLH-DSA-SHA2-128s | 2.01 ms vs 2.05 ms (**1.02×**) | 28.88 ms vs 29.73 ms (**1.03×**) | 27.4 µs vs 28.4 µs (**1.04×**) |
+| SLH-DSA-SHA2-128f | 35.5 µs vs 38.0 µs (**1.07×**) | 1.73 ms vs 1.99 ms (**1.15×**) | 74.3 µs vs 78.6 µs (**1.06×**) |
+| SLH-DSA-SHA2-192s | 3.02 ms vs 3.15 ms (**1.04×**) | 62.88 ms vs 67.34 ms (**1.07×**) | 58.6 µs vs 67.0 µs (**1.14×**) |
+| SLH-DSA-SHA2-192f | 52.9 µs vs 57.7 µs (**1.09×**) | 3.07 ms vs 3.57 ms (**1.16×**) | 138 µs vs 150 µs (**1.09×**) |
+| SLH-DSA-SHA2-256s | 2.02 ms vs 2.11 ms (**1.04×**) | 60.88 ms vs 70.55 ms (**1.16×**) | 80.6 µs vs 91.5 µs (**1.14×**) |
+| SLH-DSA-SHA2-256f | 130 µs vs 142 µs (**1.09×**) | 5.99 ms vs 6.97 ms (**1.16×**) | 148 µs vs 164 µs (**1.11×**) |
+| SLH-DSA-SHAKE-128s | 6.60 ms vs 7.23 ms (**1.10×**) | 94.54 ms vs 103.2 ms (**1.09×**) | 77.5 µs vs 88.7 µs (**1.14×**) |
+| SLH-DSA-SHAKE-128f | 104 µs vs 113 µs (**1.09×**) | 5.21 ms vs 5.67 ms (**1.09×**) | 201 µs vs 239 µs (**1.19×**) |
+| SLH-DSA-SHAKE-192s | 9.65 ms vs 10.58 ms (**1.10×**) | 167.8 ms vs 179.9 ms (**1.07×**) | 111 µs vs 122 µs (**1.10×**) |
+| SLH-DSA-SHAKE-192f | 151 µs vs 166 µs (**1.09×**) | 8.36 ms vs 9.04 ms (**1.08×**) | 294 µs vs 333 µs (**1.13×**) |
+| SLH-DSA-SHAKE-256s | 6.37 ms vs 6.78 ms (**1.07×**) | 151.0 ms vs 156.8 ms (**1.04×**) | 161 µs vs 178 µs (**1.10×**) |
+| SLH-DSA-SHAKE-256f | 398 µs vs 425 µs (**1.07×**) | 16.49 ms vs 17.36 ms (**1.05×**) | 313 µs vs 350 µs (**1.12×**) |
+
+<details>
+<summary>Zen 5, same objects linked in the other order (36/36 faster, geomean 1.09×)</summary>
+
+The same object files linked in the opposite order, to rule out code-placement effects.
+
+| Parameter set | KeyGen | Sign | Verify |
+|---|---:|---:|---:|
+| SLH-DSA-SHA2-128s | 2.01 ms vs 2.05 ms (**1.02×**) | 28.90 ms vs 29.74 ms (**1.03×**) | 27.5 µs vs 28.4 µs (**1.03×**) |
+| SLH-DSA-SHA2-128f | 35.6 µs vs 37.1 µs (**1.04×**) | 1.73 ms vs 1.94 ms (**1.12×**) | 74.4 µs vs 78.6 µs (**1.06×**) |
+| SLH-DSA-SHA2-192s | 3.02 ms vs 3.16 ms (**1.04×**) | 62.40 ms vs 67.54 ms (**1.08×**) | 58.1 µs vs 66.8 µs (**1.15×**) |
+| SLH-DSA-SHA2-192f | 53.0 µs vs 56.8 µs (**1.07×**) | 3.08 ms vs 3.60 ms (**1.17×**) | 138 µs vs 148 µs (**1.08×**) |
+| SLH-DSA-SHA2-256s | 2.03 ms vs 2.11 ms (**1.04×**) | 60.95 ms vs 70.21 ms (**1.15×**) | 80.5 µs vs 91.8 µs (**1.14×**) |
+| SLH-DSA-SHA2-256f | 130 µs vs 145 µs (**1.12×**) | 5.98 ms vs 6.96 ms (**1.16×**) | 148 µs vs 164 µs (**1.11×**) |
+| SLH-DSA-SHAKE-128s | 6.60 ms vs 7.24 ms (**1.10×**) | 94.69 ms vs 103.2 ms (**1.09×**) | 77.4 µs vs 88.7 µs (**1.15×**) |
+| SLH-DSA-SHAKE-128f | 104 µs vs 113 µs (**1.09×**) | 5.21 ms vs 5.68 ms (**1.09×**) | 201 µs vs 239 µs (**1.19×**) |
+| SLH-DSA-SHAKE-192s | 9.65 ms vs 10.58 ms (**1.10×**) | 167.9 ms vs 179.9 ms (**1.07×**) | 111 µs vs 122 µs (**1.10×**) |
+| SLH-DSA-SHAKE-192f | 151 µs vs 166 µs (**1.09×**) | 8.36 ms vs 9.04 ms (**1.08×**) | 294 µs vs 332 µs (**1.13×**) |
+| SLH-DSA-SHAKE-256s | 6.37 ms vs 6.79 ms (**1.07×**) | 151.1 ms vs 156.8 ms (**1.04×**) | 161 µs vs 178 µs (**1.11×**) |
+| SLH-DSA-SHAKE-256f | 398 µs vs 425 µs (**1.07×**) | 16.48 ms vs 17.36 ms (**1.05×**) | 313 µs vs 351 µs (**1.12×**) |
+
+</details>
+
+### Multi-thread Signer (Apple M5 Max)
+
+`bindings/c/clever_pq_signer.c` vs the fastslhdsa signer across **144 configurations**: 12 sets × 1/4/8/16 threads × 0/1/2 cached layers, 20 paired rounds each, with a paired bootstrap 95% CI. clever-pq has a CI-confirmed win on **139**, a statistical tie on **5** and a loss on **0**. Its paired median is lower on 143 of 144. The ties are SHA2-128f 8T/L0, SHA2-128f 16T/L0, SHA2-128f 16T/L1, SHA2-128f 16T/L2 and SHA2-192f 16T/L0.
+
+16-thread, 2-layer anchors, re-measured over 101 alternating rounds:
+
+| Parameter set | Threads | clever-pq | fastslhdsa | Ratio | 95% CI |
+|---|---:|---:|---:|---:|---|
+| SHA2-128s | 16 | 3.079 ms | 3.613 ms | 1.180× | 1.154–1.194 |
+| SHA2-128f | 16 | 0.285 ms | 0.322 ms | 1.139× | 0.996–1.302 |
+| SHA2-192f | 16 | 0.487 ms | 0.527 ms | 1.088× | 1.026–1.162 |
+| SHAKE-256s | 16 | 29.273 ms | 40.662 ms | 1.395× | 1.386–1.407 |
+
+`SHA2-128f` at 16 threads (**0.285 vs 0.322 ms**) is faster on the median but a **tie** at 95% confidence: its CI (0.996–1.302) crosses 1.00.
+
+<details>
+<summary>All 12 sets at 2 cached layers (median of 20 paired rounds; ties marked)</summary>
+
+| Parameter set | 1T | 4T | 8T | 16T |
+|---|---:|---:|---:|---:|
+| SHA2-128s | **63.593 vs 75.600 ms (1.20×)** | **14.821 vs 17.207 ms (1.15×)** | **8.361 vs 10.060 ms (1.20×)** | **4.911 vs 5.791 ms (1.18×)** |
+| SHA2-128f | **4.544 vs 4.841 ms (1.08×)** | **1.008 vs 1.079 ms (1.07×)** | **0.529 vs 0.551 ms (1.05×)** | 0.390 vs 0.416 ms (1.06×), tie |
+| SHA2-192s | **103.634 vs 131.995 ms (1.27×)** | **26.780 vs 34.066 ms (1.27×)** | **14.625 vs 18.576 ms (1.28×)** | **10.104 vs 13.111 ms (1.29×)** |
+| SHA2-192f | **5.767 vs 6.696 ms (1.16×)** | **1.559 vs 1.733 ms (1.11×)** | **0.855 vs 0.917 ms (1.07×)** | **0.494 vs 0.546 ms (1.14×)** |
+| SHA2-256s | **103.468 vs 141.560 ms (1.37×)** | **28.763 vs 39.048 ms (1.37×)** | **16.818 vs 22.122 ms (1.35×)** | **10.619 vs 14.431 ms (1.36×)** |
+| SHA2-256f | **11.035 vs 13.173 ms (1.20×)** | **2.950 vs 3.416 ms (1.16×)** | **1.637 vs 1.869 ms (1.15×)** | **0.965 vs 1.043 ms (1.09×)** |
+| SHAKE-128s | **180.033 vs 256.631 ms (1.42×)** | **49.747 vs 73.948 ms (1.49×)** | **39.292 vs 54.860 ms (1.40×)** | **25.925 vs 39.999 ms (1.52×)** |
+| SHAKE-128f | **14.244 vs 16.488 ms (1.16×)** | **4.324 vs 4.823 ms (1.14×)** | **2.679 vs 3.212 ms (1.21×)** | **1.574 vs 2.190 ms (1.38×)** |
+| SHAKE-192s | **341.450 vs 432.907 ms (1.27×)** | **93.011 vs 116.756 ms (1.26×)** | **52.972 vs 72.604 ms (1.37×)** | **31.360 vs 43.368 ms (1.38×)** |
+| SHAKE-192f | **21.636 vs 24.226 ms (1.12×)** | **9.664 vs 10.413 ms (1.08×)** | **3.480 vs 3.951 ms (1.15×)** | **2.020 vs 2.422 ms (1.21×)** |
+| SHAKE-256s | **325.013 vs 427.521 ms (1.31×)** | **85.799 vs 113.505 ms (1.30×)** | **51.085 vs 69.201 ms (1.35×)** | **29.211 vs 39.319 ms (1.34×)** |
+| SHAKE-256f | **38.232 vs 48.349 ms (1.26×)** | **11.922 vs 13.413 ms (1.13×)** | **6.670 vs 7.820 ms (1.17×)** | **4.093 vs 4.628 ms (1.13×)** |
+
+</details>
+
+### WebAssembly (Node.js, Apple M5 Max)
+
+clever-pq ships two Wasm builds: `clever_pq.wasm` from Clever's direct emitter, and `clever_pq.llvm.wasm` from LLVM with SIMD128. Both beat fastslhdsa on all 36 operations. For SLH-DSA the **direct build is faster than the LLVM build on 33 of 36** operations; the exceptions are SLH-DSA-SHAKE-256s Sign, SLH-DSA-SHAKE-256s Verify and SLH-DSA-SHAKE-256f Verify. Cells: direct / LLVM / fastslhdsa time, then fastslhdsa ÷ direct and fastslhdsa ÷ LLVM.
+
+<details>
+<summary>All 12 parameter sets in WebAssembly</summary>
+
+| Parameter set | KeyGen (direct / LLVM / fastslhdsa) | Sign | Verify |
+|---|---:|---:|---:|
+| SLH-DSA-SHA2-128s | 14.69 ms / 20.02 ms / 50.83 ms (**3.45×** / 2.54×) | 213.9 ms / 286.3 ms / 720.1 ms (**3.39×** / 2.53×) | 149 µs / 177 µs / 393 µs (**2.64×** / 2.21×) |
+| SLH-DSA-SHA2-128f | 228 µs / 315 µs / 785 µs (**3.44×** / 2.51×) | 11.47 ms / 15.37 ms / 38.12 ms (**3.33×** / 2.48×) | 398 µs / 480 µs / 1.10 ms (**2.75×** / 2.28×) |
+| SLH-DSA-SHA2-192s | 23.62 ms / 30.48 ms / 73.52 ms (**3.12×** / 2.41×) | 474.9 ms / 558.5 ms / 1.26 s (**2.65×** / 2.26×) | 228 µs / 263 µs / 542 µs (**2.38×** / 2.06×) |
+| SLH-DSA-SHA2-192f | 372 µs / 483 µs / 1.16 ms (**3.13×** / 2.42×) | 22.22 ms / 26.98 ms / 62.33 ms (**2.80×** / 2.31×) | 593 µs / 720 µs / 1.62 ms (**2.74×** / 2.25×) |
+| SLH-DSA-SHA2-256s | 15.75 ms / 20.28 ms / 48.63 ms (**3.09×** / 2.40×) | 458.3 ms / 517.4 ms / 1.12 s (**2.45×** / 2.17×) | 326 µs / 382 µs / 819 µs (**2.51×** / 2.14×) |
+| SLH-DSA-SHA2-256f | 984 µs / 1.27 ms / 3.05 ms (**3.08×** / 2.39×) | 44.78 ms / 53.66 ms / 123.6 ms (**2.75×** / 2.30×) | 617 µs / 739 µs / 1.66 ms (**2.69×** / 2.23×) |
+| SLH-DSA-SHAKE-128s | 26.18 ms / 27.53 ms / 45.70 ms (**1.75×** / 1.66×) | 380.7 ms / 395.9 ms / 651.5 ms (**1.71×** / 1.65×) | 228 µs / 232 µs / 358 µs (**1.57×** / 1.55×) |
+| SLH-DSA-SHAKE-128f | 409 µs / 432 µs / 713 µs (**1.74×** / 1.65×) | 20.27 ms / 21.10 ms / 34.61 ms (**1.71×** / 1.64×) | 621 µs / 635 µs / 1.00 ms (**1.61×** / 1.58×) |
+| SLH-DSA-SHAKE-192s | 39.88 ms / 40.75 ms / 67.18 ms (**1.68×** / 1.65×) | 698.0 ms / 704.7 ms / 1.14 s (**1.64×** / 1.62×) | 327 µs / 328 µs / 506 µs (**1.54×** / 1.54×) |
+| SLH-DSA-SHAKE-192f | 615 µs / 629 µs / 1.04 ms (**1.69×** / 1.65×) | 34.24 ms / 34.41 ms / 56.17 ms (**1.64×** / 1.63×) | 934 µs / 934 µs / 1.48 ms (**1.58×** / 1.58×) |
+| SLH-DSA-SHAKE-256s | 26.38 ms / 26.99 ms / 45.99 ms (**1.74×** / 1.71×) | 637.1 ms / 634.7 ms / 1.05 s (**1.65×** / 1.66×) | 482 µs / 479 µs / 778 µs (**1.61×** / 1.62×) |
+| SLH-DSA-SHAKE-256f | 1.63 ms / 1.67 ms / 2.85 ms (**1.74×** / 1.70×) | 68.22 ms / 69.32 ms / 116.1 ms (**1.70×** / 1.67×) | 937 µs / 933 µs / 1.52 ms (**1.62×** / 1.63×) |
+
+</details>
+
+## ML-KEM (FIPS 203) vs OpenSSL, liboqs, RustCrypto and libcrux
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/mlkem-mldsa-dark.svg">
+  <img alt="ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux" src="docs/charts/mlkem-mldsa-light.svg">
+</picture>
+
+Median latency in µs over 15 paired rounds; competitor ÷ clever-pq ratio in brackets. On Zen 5, liboqs is marginally faster on ML-KEM-768 KeyGen (0.98×) and Encaps (0.99×). clever-pq is faster on every other ML-KEM and ML-DSA operation, on both machines.
+
+### Apple M5 Max
+
+| Operation (µs) | clever-pq | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
 |---|---:|---:|---:|---:|---:|
-| ML-KEM-768 KeyGen | **4.87 us** | 22.22 us (**4.57x**) | 9.71 us (**2.00x**) | 23.71 us (**4.87x**) | 9.18 us (**1.89x**) |
-| ML-KEM-768 Encaps | **5.46 us** | 14.62 us (**2.68x**) | 10.80 us (**1.98x**) | 25.02 us (**4.59x**) | 7.57 us (**1.39x**) |
-| ML-KEM-768 Decaps | **6.25 us** | 22.89 us (**3.66x**) | 12.98 us (**2.08x**) | 33.82 us (**5.41x**) | 8.11 us (**1.30x**) |
-| ML-KEM-1024 KeyGen | **7.63 us** | 33.14 us (**4.35x**) | 14.62 us (**1.92x**) | 36.08 us (**4.73x**) | 13.34 us (**1.75x**) |
-| ML-KEM-1024 Encaps | **8.48 us** | 19.85 us (**2.34x**) | 16.27 us (**1.92x**) | 36.59 us (**4.31x**) | 10.83 us (**1.28x**) |
-| ML-KEM-1024 Decaps | **9.65 us** | 30.76 us (**3.19x**) | 19.01 us (**1.97x**) | 48.04 us (**4.98x**) | 11.51 us (**1.19x**) |
+| ML-KEM-768 KeyGen | **4.87** | 23.50 (**4.82×**) | 10.08 (**2.07×**) | 25.32 (**5.20×**) | 9.64 (**1.98×**) |
+| ML-KEM-768 Encaps | **5.36** | 15.07 (**2.81×**) | 11.97 (**2.23×**) | 26.48 (**4.94×**) | 7.82 (**1.46×**) |
+| ML-KEM-768 Decaps | **6.22** | 24.22 (**3.90×**) | 13.50 (**2.17×**) | 36.19 (**5.82×**) | 8.40 (**1.35×**) |
+| ML-KEM-1024 KeyGen | **7.72** | 35.05 (**4.54×**) | 15.27 (**1.98×**) | 37.96 (**4.91×**) | 14.12 (**1.83×**) |
+| ML-KEM-1024 Encaps | **8.57** | 20.83 (**2.43×**) | 16.88 (**1.97×**) | 38.25 (**4.46×**) | 11.13 (**1.30×**) |
+| ML-KEM-1024 Decaps | **9.51** | 30.89 (**3.25×**) | 19.10 (**2.01×**) | 48.45 (**5.09×**) | 11.54 (**1.21×**) |
 
-### NIST FIPS 204 — ML-DSA-44, ML-DSA-65 & ML-DSA-87
+### AMD EPYC 9B45 (Zen 5)
 
-| Operation | Clever | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.1.2 |
-|---|---:|---:|---:|---:|
-| ML-DSA-44 KeyGen | **12.74 us** | 37.47 us (**2.94x**) | 22.84 us (**1.79x**) | 77.61 us (**6.09x**) |
-| ML-DSA-44 Sign | **41.29 us** | 208.05 us (**5.04x**) | 58.41 us (**1.41x**) | 288.38 us (**6.98x**) |
-| ML-DSA-44 Verify | **11.84 us** | 39.00 us (**3.29x**) | 22.05 us (**1.86x**) | 51.15 us (**4.32x**) |
-| ML-DSA-65 KeyGen | **28.21 us** | 71.75 us (**2.54x**) | 40.47 us (**1.43x**) | 130.48 us (**4.63x**) |
-| ML-DSA-65 Sign | **62.23 us** | 323.86 us (**5.20x**) | 89.47 us (**1.44x**) | 455.77 us (**7.32x**) |
-| ML-DSA-65 Verify | **17.53 us** | 60.35 us (**3.44x**) | 37.64 us (**2.15x**) | 79.77 us (**4.55x**) |
-| ML-DSA-87 KeyGen | **31.74 us** | 95.30 us (**3.00x**) | 68.49 us (**2.16x**) | 179.77 us (**5.66x**) |
-| ML-DSA-87 Sign | **74.16 us** | 354.09 us (**4.77x**) | 117.67 us (**1.59x**) | 493.07 us (**6.65x**) |
-| ML-DSA-87 Verify | **29.17 us** | 97.56 us (**3.34x**) | 65.90 us (**2.26x**) | 127.15 us (**4.36x**) |
-
-### Native Summary Scorecard
-
-| Competitor | Wins | Ties | Losses | Speedup Range |
-|---|---:|---:|---:|---:|
-| OpenSSL 4.1.0 | **15** | 0 | 0 | **2.34x – 5.20x** |
-| liboqs 0.16.0 | **15** | 0 | 0 | **1.41x – 2.26x** |
-| RustCrypto | **15** | 0 | 0 | **4.31x – 7.32x** |
-| Cryspen libcrux-ml-kem 0.0.11 | **6** | 0 | 0 | **1.19x – 1.89x** |
-| **Total** | **51** | **0** | **0** | **1.19x – 7.32x** |
-
-## Round 3 Optimization Results
-
-The baseline is commit `94e0ff2`. Its published medians and a fresh 11-round rerun are both shown. [Fresh baseline log](bench/results/native-baseline-11r.txt).
-
-| Operation | Published baseline (µs) | Fresh baseline (µs) | Round 3 (µs) | Speedup vs published |
-|---|---:|---:|---:|---:|
-| ML-KEM-768 KeyGen | 6.06 | 6.29 | **4.87** | 1.24x |
-| ML-KEM-768 Encaps | 6.70 | 7.13 | **5.46** | 1.23x |
-| ML-KEM-768 Decaps | 7.35 | 7.71 | **6.25** | 1.18x |
-| ML-KEM-1024 KeyGen | 8.85 | 9.33 | **7.63** | 1.16x |
-| ML-KEM-1024 Encaps | 9.63 | 10.15 | **8.48** | 1.14x |
-| ML-KEM-1024 Decaps | 10.79 | 11.35 | **9.65** | 1.12x |
-| ML-DSA-44 KeyGen | 14.34 | 14.80 | **12.74** | 1.13x |
-| ML-DSA-44 Sign | 53.41 | 52.80 | **41.29** | 1.29x |
-| ML-DSA-44 Verify | 16.40 | 16.02 | **11.84** | 1.39x |
-| ML-DSA-65 KeyGen | 34.05 | 33.39 | **28.21** | 1.21x |
-| ML-DSA-65 Sign | 85.25 | 83.65 | **62.23** | 1.37x |
-| ML-DSA-65 Verify | 24.97 | 25.58 | **17.53** | 1.42x |
-| ML-DSA-87 KeyGen | 40.45 | 40.62 | **31.74** | 1.27x |
-| ML-DSA-87 Sign | 96.88 | 94.55 | **74.16** | 1.31x |
-| ML-DSA-87 Verify | 42.78 | 42.00 | **29.17** | 1.47x |
-
-The baseline Time Profiler trace showed Keccak, public matrix rejection sampling, and ML-DSA's forward and inverse NTTs among the largest named hotspots. The trace sampled the native benchmark and attributed 45 of 437 ML-KEM samples and 130 of 1,279 ML-DSA samples directly to the public rejection loops.
-
-- The single- and two-state permutations use PR #31's SHA-3 intrinsics. The three-state public permutation interleaves two states in NEON lanes with one in scalar registers. An experimental four-state version used two NEON pairs and moved ML-KEM-1024 KeyGen from 7.82 µs to 8.70 µs. The three-state candidate moved ML-KEM-768 KeyGen from 5.27 µs to 4.74 µs in that comparison.
-- ML-DSA KeyGen and Verify expand and consume one batch of matrix polynomials at a time. Signing keeps the sampled matrix for reuse across rejection attempts. The dot products retain one Montgomery reduction per output coefficient.
-- The outer 128/64/32/16 butterfly layers share one strided load/store pass in both transform directions. The inner layers retain their fused pass. The SIMD matrix samplers preserve acceptance order, and the verification path gathers signature and public-key fields and applies hints in four lanes.
-- SHAKE256 consumes whole lanes when continuing a partially filled block. ML-KEM's CBD2 converts 16 input bytes at a time while retaining secret vector labels.
-
-The alternate CleverLang compiler at `70ea26c1` was tested with explicit multiply-subtract, signed widening accumulation and typed compaction. Its native optimized build passed 1,085 ACVP assertions. ML-KEM-768 and ML-KEM-1024 KeyGen measured 5.03 µs and 7.92 µs, respectively. The checked-in artifacts use PR #31. [Alternate compiler run](bench/results/native-simd-compiler-11r.txt).
-
-The vectorized public W1 packing candidate measured 11.72, 17.59 and 29.16 µs for ML-DSA-44, -65 and -87 Verify. The change did not show a consistent win across the three levels.
-
-## Round 1 -> Round 2 Hillclimb Progression
-
-Round 1 already used ARMv8.2 SHA-3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) 2x batched Keccak on both public and `Secret<..>` states and `SQRDMULH` NEON NTT/INTT, beating OpenSSL, RustCrypto, and libcrux across every row, but tied `liboqs 0.16.0` on `ML-DSA-44 Sign` (1.01x) and `ML-DSA-65 Sign` (1.00x).
-
-Round 2 eliminated four microarchitectural bottlenecks while preserving 0 trap sites, 100% `@noabort(strict)`, and 100% `Secret<..>`:
-1. **Eliminated ~30,000+ per-signature `clv_ct_bool` inline-asm barriers** in `dsaChkNorm`, `dsaChkNormSigned`, `dsaDecompose`, and `dsaMakeHint` by vectorizing them in `Secret<Vec<U32, 4>>` using `min(x, q - x)`, `sar`, `max`, `maxLane`, and lanewise `eq`.
-2. **Vectorized `dsaPointwiseMont`, `dsaAccReduce`, `mlkemAccReduce`, and `mlkemAccReduceAdd`** into pure 4-wide/8-wide NEON `UMULL`/`MUL`/`UZP2` Montgomery reduction.
-3. **Register-fused inner NTT/INTT layers**: ML-DSA fuses `len = 8, 4, 2, 1` in 4 `Vec<U32, 4>` registers (4 layers with 1 load + 1 store); ML-KEM fuses `len = 8, 4, 2` + Barrett + canonicalize in 2 `Vec<U16, 8>` registers.
-4. **Removed redundant `ek` copies** in ML-KEM PKE encryption (`mlkemDecode12Public`).
-
-| Operation | Round 1 | Round 2 | Speedup (R1 -> R2) | vs liboqs (R1 -> R2) |
-|---|---:|---:|---:|---:|
-| ML-KEM-768 Encaps | 7.33 us | **6.70 us** | 1.09x | 1.55x -> **1.61x** |
-| ML-KEM-768 Decaps | 8.12 us | **7.35 us** | 1.10x | 1.70x -> **1.76x** |
-| ML-KEM-1024 Encaps | 10.91 us | **9.63 us** | 1.13x | 1.64x -> **1.69x** |
-| ML-KEM-1024 Decaps | 11.76 us | **10.79 us** | 1.09x | 1.72x -> **1.76x** |
-| ML-DSA-44 Sign | 61.05 us | **53.41 us** | 1.14x | 1.01x (tie) -> **1.10x (win)** |
-| ML-DSA-65 Sign | 95.36 us | **85.25 us** | 1.12x | 1.00x (tie) -> **1.08x (win)** |
-| ML-DSA-87 Sign | 106.32 us | **96.88 us** | 1.10x | 1.15x -> **1.30x** |
-
-## WebAssembly Results (`--no-maglev`, 11 rounds)
-
-Raw logs: [round 3](bench/results/wasm-r3-11r.txt) and [round 2](bench/results/wasm-r2-11r.txt).
-
-Both round 3 modules pass all 640 official ACVP vectors (1,085 assertions) and contain zero reachable trap checks. The direct module is emitted by Clever and the LLVM module is compiled with SIMD128. ML-KEM latency increased on both Wasm builds. The direct module grew from 655 KiB to 1413 KiB.
-
-| Operation | Direct R2 (µs) | Direct R3 (µs) | LLVM R2 (µs) | LLVM R3 (µs) | R3 direct / LLVM |
+| Operation (µs) | clever-pq | OpenSSL 4.1.1 | liboqs 0.16.0 | RustCrypto 0.3.4 | libcrux 0.0.11 |
 |---|---:|---:|---:|---:|---:|
-| ML-KEM-768 KeyGen | 23.0 | 40.8 | 14.4 | 17.7 | 2.31x |
-| ML-KEM-768 Encaps | 26.2 | 42.2 | 14.6 | 18.1 | 2.33x |
-| ML-KEM-768 Decaps | 37.0 | 52.6 | 17.5 | 23.5 | 2.24x |
-| ML-KEM-1024 KeyGen | 36.8 | 63.8 | 22.6 | 29.3 | 2.18x |
-| ML-KEM-1024 Encaps | 42.7 | 63.4 | 23.3 | 29.5 | 2.15x |
-| ML-KEM-1024 Decaps | 50.8 | 72.3 | 24.8 | 31.1 | 2.33x |
-| ML-DSA-44 KeyGen | 47.0 | 37.3 | 33.0 | 28.1 | 1.33x |
-| ML-DSA-44 Sign | 241.8 | 196.6 | 153.2 | 127.1 | 1.55x |
-| ML-DSA-44 Verify | 48.9 | 38.5 | 36.3 | 28.5 | 1.35x |
-| ML-DSA-65 KeyGen | 75.3 | 86.9 | 56.0 | 40.6 | 2.14x |
-| ML-DSA-65 Sign | 562.4 | 466.5 | 349.4 | 299.9 | 1.56x |
-| ML-DSA-65 Verify | 78.1 | 68.4 | 64.2 | 36.7 | 1.86x |
-| ML-DSA-87 KeyGen | 119.8 | 102.4 | 89.8 | 62.0 | 1.65x |
-| ML-DSA-87 Sign | 388.5 | 335.0 | 252.2 | 198.3 | 1.69x |
-| ML-DSA-87 Verify | 124.6 | 106.9 | 90.8 | 61.9 | 1.73x |
+| ML-KEM-768 KeyGen | **6.06** | 32.84 (**5.42×**) | 5.93 (0.98×) | 52.10 (**8.60×**) | 9.37 (**1.55×**) |
+| ML-KEM-768 Encaps | **6.58** | 21.15 (**3.21×**) | 6.53 (0.99×) | 51.78 (**7.87×**) | 10.06 (**1.53×**) |
+| ML-KEM-768 Decaps | **7.06** | 32.79 (**4.65×**) | 8.71 (**1.23×**) | 71.15 (**10.08×**) | 8.73 (**1.24×**) |
+| ML-KEM-1024 KeyGen | **7.80** | 49.44 (**6.34×**) | 7.94 (**1.02×**) | 78.64 (**10.08×**) | 12.55 (**1.61×**) |
+| ML-KEM-1024 Encaps | **8.74** | 28.78 (**3.29×**) | 8.88 (**1.02×**) | 75.86 (**8.68×**) | 13.69 (**1.57×**) |
+| ML-KEM-1024 Decaps | **9.44** | 43.90 (**4.65×**) | 11.79 (**1.25×**) | 101.03 (**10.70×**) | 12.16 (**1.29×**) |
 
-Reproduce both round 3 tables with `./bench/run.sh 11`.
+## ML-DSA (FIPS 204) vs OpenSSL, liboqs and RustCrypto
+
+Median latency in µs over 15 paired rounds, signing 64 distinct messages in deterministic mode. All four implementations produce byte-identical signatures, so each does the same number of rejection-sampling iterations.
+
+### Apple M5 Max
+
+| Operation (µs) | clever-pq | OpenSSL 4.1.0 | liboqs 0.16.0 | RustCrypto 0.1.2 |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 KeyGen | **11.27** | 37.79 (**3.35×**) | 22.90 (**2.03×**) | 78.40 (**6.95×**) |
+| ML-DSA-44 Sign | **41.73** | 210.60 (**5.05×**) | 58.85 (**1.41×**) | 291.99 (**7.00×**) |
+| ML-DSA-44 Verify | **11.82** | 39.25 (**3.32×**) | 22.12 (**1.87×**) | 51.52 (**4.36×**) |
+| ML-DSA-65 KeyGen | **18.45** | 72.59 (**3.94×**) | 40.94 (**2.22×**) | 132.60 (**7.19×**) |
+| ML-DSA-65 Sign | **62.89** | 329.99 (**5.25×**) | 92.20 (**1.47×**) | 464.16 (**7.38×**) |
+| ML-DSA-65 Verify | **17.80** | 61.00 (**3.43×**) | 37.82 (**2.12×**) | 80.79 (**4.54×**) |
+| ML-DSA-87 KeyGen | **29.33** | 99.11 (**3.38×**) | 72.41 (**2.47×**) | 187.08 (**6.38×**) |
+| ML-DSA-87 Sign | **78.52** | 374.10 (**4.76×**) | 125.09 (**1.59×**) | 512.00 (**6.52×**) |
+| ML-DSA-87 Verify | **30.82** | 100.70 (**3.27×**) | 69.04 (**2.24×**) | 135.16 (**4.39×**) |
+
+### AMD EPYC 9B45 (Zen 5)
+
+| Operation (µs) | clever-pq | OpenSSL 4.1.1 | liboqs 0.16.0 | RustCrypto 0.1.2 |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 KeyGen | **10.86** | 26.11 (**2.40×**) | 11.36 (**1.05×**) | 161.84 (**14.90×**) |
+| ML-DSA-44 Sign | **39.21** | 89.60 (**2.28×**) | 42.07 (**1.07×**) | 576.52 (**14.70×**) |
+| ML-DSA-44 Verify | **12.27** | 18.85 (**1.54×**) | 13.02 (**1.06×**) | 112.49 (**9.17×**) |
+| ML-DSA-65 KeyGen | **20.06** | 60.47 (**3.01×**) | 20.43 (**1.02×**) | 266.76 (**13.30×**) |
+| ML-DSA-65 Sign | **62.58** | 140.74 (**2.25×**) | 67.13 (**1.07×**) | 899.45 (**14.37×**) |
+| ML-DSA-65 Verify | **19.30** | 28.65 (**1.48×**) | 22.16 (**1.15×**) | 174.97 (**9.06×**) |
+| ML-DSA-87 KeyGen | **28.72** | 60.83 (**2.12×**) | 30.09 (**1.05×**) | 381.06 (**13.27×**) |
+| ML-DSA-87 Sign | **65.77** | 149.22 (**2.27×**) | 69.83 (**1.06×**) | 973.26 (**14.80×**) |
+| ML-DSA-87 Verify | **29.47** | 45.33 (**1.54×**) | 31.82 (**1.08×**) | 277.12 (**9.40×**) |
+
+## WebAssembly
+
+Node.js v24.14.1 (`--no-maglev`), Apple M5 Max. For ML-KEM and ML-DSA the **LLVM SIMD128 build is faster** on 15 of 15 operations (1.86× geomean). For SLH-DSA the direct emitter is faster on 33 of 36 ([above](#webassembly-nodejs-apple-m5-max)). The JavaScript binding loads `clever_pq.llvm.wasm` by default.
+
+| Suite | Wasm direct vs fastslhdsa | Wasm LLVM vs fastslhdsa |
+|---|---:|---:|
+| SLH-DSA, 12 sets × 3 ops (geomean) | **2.19×** | **1.95×** |
+
+| Operation | Wasm direct | Wasm LLVM SIMD128 |
+|---|---:|---:|
+| ML-KEM-768 KeyGen | 40.8 µs | 17.7 µs |
+| ML-KEM-768 Encaps | 42.2 µs | 18.1 µs |
+| ML-KEM-768 Decaps | 52.6 µs | 23.5 µs |
+| ML-KEM-1024 KeyGen | 63.8 µs | 29.3 µs |
+| ML-KEM-1024 Encaps | 63.4 µs | 29.5 µs |
+| ML-KEM-1024 Decaps | 72.3 µs | 31.1 µs |
+| ML-DSA-44 KeyGen | 37.3 µs | 28.1 µs |
+| ML-DSA-44 Sign | 196.6 µs | 127.1 µs |
+| ML-DSA-44 Verify | 38.5 µs | 28.5 µs |
+| ML-DSA-65 KeyGen | 86.9 µs | 40.6 µs |
+| ML-DSA-65 Sign | 466.5 µs | 299.9 µs |
+| ML-DSA-65 Verify | 68.4 µs | 36.7 µs |
+| ML-DSA-87 KeyGen | 102.4 µs | 62.0 µs |
+| ML-DSA-87 Sign | 335.0 µs | 198.3 µs |
+| ML-DSA-87 Verify | 106.9 µs | 61.9 µs |
+
+## Methodology and raw logs
+
+<details>
+<summary>Hardware, build flags, harness and caveats</summary>
+
+**Hardware and compilers**
+
+- **Apple M5 Max** (6 Super + 12 Performance cores, macOS 27.3): Apple Clang 21, `-O3 -mcpu=native`. macOS has no CPU pinning, so 1-thread runs are unpinned. OpenSSL 4.1.0 and liboqs 0.16.0 are Homebrew prebuilt bottles, not built with `-mcpu=native`.
+- **AMD EPYC 9B45 Zen 5** (4 cores × 2 SMT, Arch Linux): Clang 23.1.5, `-O3 -march=native`. 1-thread runs are pinned with `taskset`; the 8-thread runs use all 8 logical CPUs. OpenSSL 4.1.1 is the distribution package; liboqs 0.16.0 was built from source with x86-64 dispatch.
+- **Rust competitors** (RustCrypto `ml-kem 0.3.4`, `ml-dsa 0.1.2`, `slh-dsa`; `libcrux-ml-kem 0.0.11`; rust-pq; conduition; fips205): `--release` with `-C target-cpu=native`. Per-library flags for the SLH-DSA comparison are in the JSON files.
+- **WebAssembly:** Node.js v24.14.1 with `--no-maglev` (TurboFan only).
+
+**Harness**
+
+- **ML-KEM / ML-DSA:** 15 paired alternating rounds, median reported. Before timing, ML-KEM keys, ciphertexts and shared secrets are checked byte-for-byte against liboqs, RustCrypto and libcrux, and OpenSSL decapsulates clever-pq ciphertexts. ML-DSA signs 64 distinct 64-byte messages deterministically, and all 64 signatures are checked byte-identical across implementations. Every Verify call checks its result.
+- **SLH-DSA, 12 sets:** 5 paired alternating rounds of about 100 ms per measurement, deterministic signing, 64-byte messages, byte-for-byte pre-verification, accept and reject checks. Ratios are ratios of medians.
+- **SLH-DSA vs all libraries:** 3 interleaved rounds (15 KeyGen / 45 Sign / 600 Verify samples), pooled medians, hedged signing wherever the library supports it. Every driver checks its signatures and that a flipped bit is rejected, and each measured configuration was cross-verified by clever-pq and OpenSSL.
+- **No-self-checks (benchmark-only) build:** a temporary patched copy of `src/` and of the Signer, built outside the repository with the same compiler and flags. It removes the redundant root computation, the PK.root comparison and the final self-verify. The patches and source hashes are in [`slhdsa-unhardened-bench.json`](bench/results/slhdsa-unhardened-bench.json). Every signature it produced was dumped and checked against the unmodified hardened clever-pq and OpenSSL, including byte-identity with a hardened re-sign using the same randomness.
+- **Multi-thread Signer:** 20 paired rounds per configuration over 4 verified messages, with a paired percentile bootstrap 95% CI. Win = CI above 1, loss = CI below 1, otherwise tie.
+
+**Caveats**
+
+- OpenSSL ML-KEM / ML-DSA operations use pre-parsed `EVP_PKEY` handles built outside the timed loop. The other libraries parse raw FIPS 203/204 keys on every call, so this favors OpenSSL.
+- OpenSSL KeyGen draws its seed from OpenSSL's CSPRNG. The other libraries take caller-supplied seeds.
+- On M5, the conduition multithread signer spawns its own threads with no limit (up to 18 logical CPUs), and rust-pq is capped at 16 threads by a benchmark-only patch.
+- The Zen 5 SLH-DSA comparison uses the prebuilt fastslhdsa `12003f0` library, so fastslhdsa's no-self-checks build was measured on M5 only.
+
+</details>
+
+<details>
+<summary>Raw logs</summary>
+
+| Benchmark | Apple M5 Max | AMD EPYC Zen 5 | WebAssembly |
+|---|---|---|---|
+| SLH-DSA-SHA2-128s vs all libraries | [JSON](bench/results/slhdsa-compare-m5.json) · [table](bench/results/slhdsa-compare-m5.md) · [samples](bench/results/slhdsa-compare-m5.raw.jsonl) | [JSON](bench/results/slhdsa-compare-zen5.json) · [table](bench/results/slhdsa-compare-zen5.md) · [samples](bench/results/slhdsa-compare-zen5.raw.jsonl) | — |
+| SLH-DSA-SHA2-128s, no self-checks (benchmark-only) | [JSON](bench/results/slhdsa-unhardened-bench.json) | same file | — |
+| SLH-DSA, 12 sets vs fastslhdsa | [log](bench/results/slhdsa-m5-w4-5r.txt) | [log](bench/results/slhdsa-zen5-w6-5r.txt) | [log](bench/results/slhdsa-wasm-w4-5r.txt) |
+| SLH-DSA multi-thread Signer | [log](bench/results/slhdsa-m5-parallel-w4.txt) | — | — |
+| ML-KEM and ML-DSA | [log](bench/results/native-m5-15r.txt) | [log](bench/results/native-zen5-15r.txt) | [log](bench/results/wasm-r3-11r.txt) |
+
+Regenerate the charts and print every table on this page with `python3 tools/gen_charts.py --md`.
+
+</details>

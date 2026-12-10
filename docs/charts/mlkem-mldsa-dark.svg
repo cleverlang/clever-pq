@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="670" viewBox="0 0 880 670" role="img" aria-label="ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux</title>
+<rect x="0.5" y="0.5" width="879" height="669" rx="16" fill="#141417" stroke="#ffffff14"/>
+<text x="24.00" y="40.00" fill="#ffffff" font-size="16" font-weight="600" font-variant-numeric="tabular-nums">ML-KEM and ML-DSA: clever-pq speedup vs OpenSSL, liboqs, RustCrypto and libcrux</text>
+<text x="24.00" y="62.00" fill="#ffffffa3" font-size="12" font-variant-numeric="tabular-nums">Per parameter set: geomean of competitor ÷ clever-pq median over its 3 operations · longer bar = faster · 1.0× = same speed</text>
+<text x="24.00" y="98.00" fill="#ffffff" font-size="13" font-weight="600" font-variant-numeric="tabular-nums">Apple M5 Max</text>
+<line x1="121.12" y1="137.00" x2="121.12" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="206.75" y1="137.00" x2="206.75" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="292.37" y1="137.00" x2="292.37" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="378.00" y1="137.00" x2="378.00" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="138.25" y1="137.00" x2="138.25" y2="213.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="121.12" y1="243.00" x2="121.12" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="206.75" y1="243.00" x2="206.75" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="292.37" y1="243.00" x2="292.37" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="378.00" y1="243.00" x2="378.00" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="138.25" y1="243.00" x2="138.25" y2="319.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="121.12" y1="349.00" x2="121.12" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="206.75" y1="349.00" x2="206.75" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="292.37" y1="349.00" x2="292.37" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="378.00" y1="349.00" x2="378.00" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="138.25" y1="349.00" x2="138.25" y2="406.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="121.12" y1="436.00" x2="121.12" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="206.75" y1="436.00" x2="206.75" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="292.37" y1="436.00" x2="292.37" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="378.00" y1="436.00" x2="378.00" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="138.25" y1="436.00" x2="138.25" y2="493.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="121.12" y1="523.00" x2="121.12" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="206.75" y1="523.00" x2="206.75" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="292.37" y1="523.00" x2="292.37" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="378.00" y1="523.00" x2="378.00" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="138.25" y1="523.00" x2="138.25" y2="580.00" stroke="#ffffff33" stroke-width="1"/>
+<text x="121.12" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">0×</text>
+<text x="206.75" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">5×</text>
+<text x="292.37" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">10×</text>
+<text x="378.00" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">15×</text>
+<text x="24.00" y="132.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-KEM-768</text>
+<text x="424.00" y="132.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 4.9 / 5.4 / 6.2 µs</text>
+<text x="111.12" y="150.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.0</text>
+<rect class="bar" x="121.12" y="140.00" width="64.26" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="191.38" y="150.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">3.75×</text>
+<text x="111.12" y="169.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="121.12" y="159.00" width="36.92" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="164.04" y="169.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">2.16×</text>
+<text x="111.12" y="188.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="121.12" y="178.00" width="90.89" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="218.01" y="188.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">5.31×</text>
+<text x="111.12" y="207.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">libcrux 0.0.11</text>
+<rect class="bar" x="121.12" y="197.00" width="26.96" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="154.08" y="207.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.57×</text>
+<text x="24.00" y="238.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-KEM-1024</text>
+<text x="424.00" y="238.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 7.7 / 8.6 / 9.5 µs</text>
+<text x="111.12" y="256.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.0</text>
+<rect class="bar" x="121.12" y="246.00" width="56.47" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="183.59" y="256.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">3.30×</text>
+<text x="111.12" y="275.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="121.12" y="265.00" width="34.02" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="161.14" y="275.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.99×</text>
+<text x="111.12" y="294.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="121.12" y="284.00" width="82.42" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="209.54" y="294.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">4.81×</text>
+<text x="111.12" y="313.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">libcrux 0.0.11</text>
+<rect class="bar" x="121.12" y="303.00" width="24.36" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="151.48" y="313.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.42×</text>
+<text x="24.00" y="344.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-44</text>
+<text x="424.00" y="344.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 11.3 / 41.7 / 11.8 µs</text>
+<text x="111.12" y="362.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.0</text>
+<rect class="bar" x="121.12" y="352.00" width="65.58" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="192.70" y="362.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">3.83×</text>
+<text x="111.12" y="381.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="121.12" y="371.00" width="29.96" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="157.08" y="381.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.75×</text>
+<text x="111.12" y="400.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="121.12" y="390.00" width="102.13" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="229.25" y="400.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">5.96×</text>
+<text x="24.00" y="431.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-65</text>
+<text x="424.00" y="431.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 18.4 / 62.9 / 17.8 µs</text>
+<text x="111.12" y="449.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.0</text>
+<rect class="bar" x="121.12" y="439.00" width="70.90" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="198.02" y="449.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">4.14×</text>
+<text x="111.12" y="468.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="121.12" y="458.00" width="32.63" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="159.75" y="468.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.91×</text>
+<text x="111.12" y="487.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="121.12" y="477.00" width="106.56" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="233.68" y="487.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">6.22×</text>
+<text x="24.00" y="518.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-87</text>
+<text x="424.00" y="518.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 29.3 / 78.5 / 30.8 µs</text>
+<text x="111.12" y="536.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.0</text>
+<rect class="bar" x="121.12" y="526.00" width="64.17" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="191.29" y="536.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">3.75×</text>
+<text x="111.12" y="555.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="121.12" y="545.00" width="35.35" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="162.47" y="555.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">2.06×</text>
+<text x="111.12" y="574.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="121.12" y="564.00" width="97.16" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="224.28" y="574.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">5.67×</text>
+<text x="456.00" y="98.00" fill="#ffffff" font-size="13" font-weight="600" font-variant-numeric="tabular-nums">AMD EPYC 9B45 (Zen 5)</text>
+<line x1="553.12" y1="137.00" x2="553.12" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="638.75" y1="137.00" x2="638.75" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="724.37" y1="137.00" x2="724.37" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="810.00" y1="137.00" x2="810.00" y2="213.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="570.25" y1="137.00" x2="570.25" y2="213.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="553.12" y1="243.00" x2="553.12" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="638.75" y1="243.00" x2="638.75" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="724.37" y1="243.00" x2="724.37" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="810.00" y1="243.00" x2="810.00" y2="319.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="570.25" y1="243.00" x2="570.25" y2="319.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="553.12" y1="349.00" x2="553.12" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="638.75" y1="349.00" x2="638.75" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="724.37" y1="349.00" x2="724.37" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="810.00" y1="349.00" x2="810.00" y2="406.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="570.25" y1="349.00" x2="570.25" y2="406.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="553.12" y1="436.00" x2="553.12" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="638.75" y1="436.00" x2="638.75" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="724.37" y1="436.00" x2="724.37" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="810.00" y1="436.00" x2="810.00" y2="493.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="570.25" y1="436.00" x2="570.25" y2="493.00" stroke="#ffffff33" stroke-width="1"/>
+<line x1="553.12" y1="523.00" x2="553.12" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="638.75" y1="523.00" x2="638.75" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="724.37" y1="523.00" x2="724.37" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="810.00" y1="523.00" x2="810.00" y2="580.00" stroke="#ffffff14" stroke-width="1" stroke-dasharray="2 4"/>
+<line x1="570.25" y1="523.00" x2="570.25" y2="580.00" stroke="#ffffff33" stroke-width="1"/>
+<text x="553.12" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">0×</text>
+<text x="638.75" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">5×</text>
+<text x="724.37" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">10×</text>
+<text x="810.00" y="601.00" fill="#ffffff85" font-size="11" text-anchor="middle" font-variant-numeric="tabular-nums">15×</text>
+<text x="456.00" y="132.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-KEM-768</text>
+<text x="856.00" y="132.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 6.1 / 6.6 / 7.1 µs</text>
+<text x="543.12" y="150.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.1</text>
+<rect class="bar" x="553.12" y="140.00" width="74.07" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="633.19" y="150.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">4.32×</text>
+<text x="543.12" y="169.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="553.12" y="159.00" width="18.16" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="577.28" y="169.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.06×</text>
+<text x="543.12" y="188.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="553.12" y="178.00" width="150.76" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="709.88" y="188.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">8.80×</text>
+<text x="543.12" y="207.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">libcrux 0.0.11</text>
+<rect class="bar" x="553.12" y="197.00" width="24.54" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="583.66" y="207.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.43×</text>
+<text x="456.00" y="238.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-KEM-1024</text>
+<text x="856.00" y="238.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 7.8 / 8.7 / 9.4 µs</text>
+<text x="543.12" y="256.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.1</text>
+<rect class="bar" x="553.12" y="246.00" width="78.68" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="637.80" y="256.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">4.59×</text>
+<text x="543.12" y="275.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="553.12" y="265.00" width="18.69" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="577.81" y="275.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.09×</text>
+<text x="543.12" y="294.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="553.12" y="284.00" width="167.53" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="726.65" y="294.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">9.78×</text>
+<text x="543.12" y="313.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">libcrux 0.0.11</text>
+<rect class="bar" x="553.12" y="303.00" width="25.39" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="584.51" y="313.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.48×</text>
+<text x="456.00" y="344.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-44</text>
+<text x="856.00" y="344.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 10.9 / 39.2 / 12.3 µs</text>
+<text x="543.12" y="362.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.1</text>
+<rect class="bar" x="553.12" y="352.00" width="34.85" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="593.97" y="362.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">2.03×</text>
+<text x="543.12" y="381.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="553.12" y="371.00" width="18.15" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="577.27" y="381.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.06×</text>
+<text x="543.12" y="400.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="553.12" y="390.00" width="216.07" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="775.19" y="400.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">12.62×</text>
+<text x="456.00" y="431.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-65</text>
+<text x="856.00" y="431.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 20.1 / 62.6 / 19.3 µs</text>
+<text x="543.12" y="449.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.1</text>
+<rect class="bar" x="553.12" y="439.00" width="36.92" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="596.04" y="449.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">2.16×</text>
+<text x="543.12" y="468.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="553.12" y="458.00" width="18.47" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="577.59" y="468.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.08×</text>
+<text x="543.12" y="487.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="553.12" y="477.00" width="205.64" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="764.76" y="487.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">12.01×</text>
+<text x="456.00" y="518.00" fill="#ffffff" font-size="12" font-weight="600" font-variant-numeric="tabular-nums">ML-DSA-87</text>
+<text x="856.00" y="518.00" fill="#ffffff85" font-size="11" text-anchor="end" font-variant-numeric="tabular-nums">clever-pq 28.7 / 65.8 / 29.5 µs</text>
+<text x="543.12" y="536.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">OpenSSL 4.1.1</text>
+<rect class="bar" x="553.12" y="526.00" width="33.39" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="592.51" y="536.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.95×</text>
+<text x="543.12" y="555.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">liboqs 0.16.0</text>
+<rect class="bar" x="553.12" y="545.00" width="18.21" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="577.33" y="555.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">1.06×</text>
+<text x="543.12" y="574.50" fill="#ffffffa3" font-size="12" text-anchor="end" font-variant-numeric="tabular-nums">RustCrypto</text>
+<rect class="bar" x="553.12" y="564.00" width="210.08" height="13.00" rx="3" fill="#60a5fa"/>
+<text x="769.20" y="574.50" fill="#ffffff" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">12.27×</text>
+<text x="24.00" y="631.00" fill="#ffffff85" font-size="11" font-variant-numeric="tabular-nums">clever-pq latency per set: KeyGen / Encaps / Decaps (ML-KEM), KeyGen / Sign / Verify (ML-DSA). libcrux is ML-KEM only.</text>
+<text x="24.00" y="648.00" fill="#ffffff85" font-size="11" font-variant-numeric="tabular-nums">15 paired rounds, -O3 native builds. Per-operation tables: BENCHMARKS.md · cleverlang.org/pq</text>
+</svg>
