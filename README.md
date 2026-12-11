@@ -69,7 +69,7 @@ let sig = psk.sign(b"message", b"ctx", Randomness::Os)?;
 assert!(ppk.verify(b"message", b"ctx", &sig)); // ~3× faster than p.verify(&pk, ..)
 ```
 
-Every other language: [`bindings/`](bindings/).
+Every other language: [`bindings/`](bindings/). Prepared keys are in C/C++, Wasm and Rust so far.
 
 ## Docs & License
 

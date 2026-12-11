@@ -18,7 +18,7 @@
     - Secret caches are wiped on drop.
   - **Wasm:** both Wasm modules export the same functions.
   - **Cache format:** prepared buffers are opaque, in-memory caches for one build. They are not a wire format. Callers who own the C buffers must wipe the secret ones (`pdk`, `psk`) themselves.
-- **Buffer sizes** (C callers allocate them; any alignment works):
+- **Buffer sizes.** C callers allocate these. The header declares every cache as `uint8_t *`, and any byte alignment works (tested with odd addresses under UBSan):
 
 | Set | Public cache | Secret cache |
 |---|---|---|
@@ -28,7 +28,7 @@
 | ML-DSA-65 | `ppk`: 9232 × `uint32_t` (36928 B) | `psk`: 4360 × `uint32_t` (17440 B) |
 | ML-DSA-87 | `ppk`: 16400 × `uint32_t` (65600 B) | `psk`: 5896 × `uint32_t` (23584 B) |
 
-  `prepare_dk` and `prepare_sk` also fill the public cache. Decapsulation and signing take both caches.
+  `prepare_dk` and `prepare_sk` also fill the public cache. Decapsulation and signing take both caches. When a `prepare_*` call returns false, do not use the caches, and still wipe the secret one.
 - **Speed (Apple M5 Max, 15 paired rounds):**
   - Prepared ML-KEM-768 encaps takes 1.98 µs (plain: 5.32 µs).
   - Prepared ML-DSA-65 verify takes 5.64 µs (plain: 17.66 µs).
@@ -37,6 +37,14 @@
 - **Tests:**
   - `tests/c/test_prepared.c` checks prepared against plain on random keys, plus tampering and invalid-key cases. It is in the gate, natively and under ASan/UBSan.
   - The Wasm gate now also runs the prepared API on the NIST ACVP vectors (455 assertions per module).
+
+### Notes
+
+- **Bindings:** only C/C++, both Wasm modules and Rust expose prepared keys so far. The Python, Node, Go, Zig, Swift, Ruby, Java and .NET bindings have the plain API only.
+- **Platforms:**
+  - All rscrypto numbers are from Apple M5 Max; rscrypto was not measured on x86.
+  - The prepared code was executed on arm64 (native, ASan/UBSan and `CLEVER_NO_HW`), in both Wasm modules, and on x86-64 Linux and Windows through the Rust binding in CI.
+  - The AVX-512 build (`PQ_WIDE_SIMD`) of the prepared functions is proven trap-free but has not been executed yet.
 
 ### Changed
 

@@ -1,6 +1,6 @@
 # clever-pq benchmarks
 
-Current measurements of **clever-pq** against every competing library we could build, for all three NIST post-quantum standards. Interactive charts are at **[cleverlang.org/pq](https://cleverlang.org/pq)**. Every number here is parsed from a raw log in [`bench/results/`](bench/results/) by [`tools/gen_charts.py`](tools/gen_charts.py), which also draws every chart.
+Current measurements of **clever-pq** against every competing library we could build, for all three NIST post-quantum standards. Interactive charts are at **[cleverlang.org/pq](https://cleverlang.org/pq)**. Every number here comes from a raw log in [`bench/results/`](bench/results/). [`tools/gen_charts.py`](tools/gen_charts.py) parses them and draws every chart, except the rscrypto section, which quotes its two logs directly.
 
 **How to read the ratios.** Every ratio is a speed: **higher = faster**.
 
