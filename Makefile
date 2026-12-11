@@ -75,7 +75,7 @@ $(OUT_DIR)/clever-pq.pc: cmake/clever-pq.pc.in | $(OUT_DIR)
 	@sed -e 's|@CMAKE_INSTALL_PREFIX@|$(PREFIX)|g' \
 	     -e 's|@CMAKE_INSTALL_LIBDIR@|lib|g' \
 	     -e 's|@CMAKE_INSTALL_INCLUDEDIR@|include|g' \
-	     -e 's|@PROJECT_VERSION@|0.1.0|g' \
+	     -e 's|@PROJECT_VERSION@|0.2.0|g' \
 	     -e 's|@CLEVER_PQ_PC_LIBS_PRIVATE@|$(LDFLAGS_LIB)|g' \
 	     cmake/clever-pq.pc.in > $@
 

@@ -1,6 +1,6 @@
 Gem::Specification.new do |s|
   s.name        = "clever_pq"
-  s.version     = "0.1.0"
+  s.version     = "0.2.0"
   s.summary     = "Formally verified, constant-time post-quantum cryptography (ML-KEM, ML-DSA, SLH-DSA)"
   s.description = "Native Ruby C extension for clever-pq covering FIPS 203 ML-KEM, FIPS 204 ML-DSA, " \
                   "FIPS 205 SLH-DSA (all 12 parameter sets), and the multi-threaded cached SLH-DSA Signer."
