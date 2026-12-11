@@ -24,13 +24,13 @@ import sys
 
 source, work = map(Path, sys.argv[1:])
 header = (source / "clever_pq.h").read_text()
-exports = set(re.findall(r"^\w+ (pq_\w+)\(", header, re.M))
+exports = set(re.findall(r"^\w+ ((?:pq|slhdsa)_\w+)\(", header, re.M))
 if not exports:
     sys.exit("pair: the baseline header has no clever-pq exports")
 secret_entries = set(re.findall(r"\bclv_s_\w+\b", (source / "clever_pq.c").read_text()))
 renames = "".join(f"#define {name} baseline_{name}\n" for name in sorted(exports | secret_entries))
 (work / "baseline-renames.h").write_text(renames)
-(work / "clever_pq_baseline.h").write_text(re.sub(r"\b(pq_\w+)(?=\()", r"baseline_\1", header))
+(work / "clever_pq_baseline.h").write_text(re.sub(r"\b((?:pq|slhdsa)_\w+)(?=\()", r"baseline_\1", header))
 PY
 
 if [[ $(uname -m) == arm64 || $(uname -m) == aarch64 ]]; then
