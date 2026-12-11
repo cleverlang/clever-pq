@@ -38,6 +38,21 @@ decapsulation run the FIPS 203 §7.2/§7.3 key checks first. ML-DSA
 (`clever_pq::ml_dsa::MlDsaParam`) provides `keygen`, `keygen_internal`, `sign`, `sign_internal`,
 `sign_mu`, `verify`, `verify_internal` and `verify_mu`.
 
+**Prepared keys.** A key used for many operations can be expanded once, and later calls skip the
+matrix sampling and hashing. Outputs are byte-identical to the plain calls.
+
+| Prepare (validates the key) | Then |
+|---|---|
+| `MlKemParam::prepare_encaps_key(ek)` → `PreparedEncapsKey` | `encaps()`, `encaps_internal(m)` |
+| `MlKemParam::prepare_decaps_key(dk)` → `PreparedDecapsKey` | `decaps(ct)`, `encaps_key()` |
+| `MlDsaParam::prepare_public_key(pk)` → `PreparedPublicKey` | `verify(msg, ctx, sig)` |
+| `MlDsaParam::prepare_secret_key(sk)` → `PreparedSecretKey` | `sign(msg, ctx, rnd)`, `public_key()` |
+
+- **Validation.** `prepare_secret_key` recomputes `t = A·s1 + s2` and returns `Error::InvalidKey`
+  unless the key's `t0` and `tr` match.
+- **Wiping.** The secret caches are wiped on drop.
+- **Not a wire format.** Prepared keys are in-memory caches for this build, so don't serialize them.
+
 Every input length is checked before the FFI call; the generated C would trap on a violated
 precondition. Signing returns `Result`. Verification returns `false` for any malformed input,
 including wrong-length signatures (ACVP's `SIG ± 1` cases) and contexts over 255 bytes.

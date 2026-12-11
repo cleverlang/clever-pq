@@ -121,3 +121,107 @@ mod ml_dsa {
         }
     }
 }
+
+#[cfg(all(cpq_mlkem_prepared, feature = "os-rng"))]
+mod ml_kem_prepared {
+    use super::*;
+    use clever_pq::ml_kem::MlKemParam;
+    use clever_pq::Error;
+
+    #[test]
+    fn matches_plain_api() {
+        for p in MlKemParam::ALL {
+            for _ in 0..20 {
+                let (ek, dk) = p.keygen().unwrap();
+                let pek = p.prepare_encaps_key(&ek).unwrap();
+                let pdk = p.prepare_decaps_key(&dk).unwrap();
+                assert_eq!(pdk.encaps_key(), &pek);
+                let m = [0x5a; 32];
+                let (ct, ss) = p.encaps_internal(&ek, &m).unwrap();
+                let (ct2, ss2) = pek.encaps_internal(&m).unwrap();
+                assert_eq!((ct.clone(), ss.as_bytes()), (ct2, ss2.as_bytes()), "{}", p.name());
+                assert_eq!(pdk.decaps(&ct).unwrap().as_bytes(), ss.as_bytes());
+                let (ct3, ss3) = pek.encaps().unwrap();
+                assert_eq!(pdk.decaps(&ct3).unwrap().as_bytes(), ss3.as_bytes());
+                let mut bad = ct.clone();
+                bad[3] ^= 1;
+                assert_eq!(pdk.decaps(&bad).unwrap().as_bytes(), p.decaps(&dk, &bad).unwrap().as_bytes());
+                assert!(matches!(pdk.decaps(&ct[1..]), Err(Error::InvalidLength { .. })));
+            }
+            assert_eq!(p.prepare_encaps_key(&vec![0xff; p.encaps_key_len()]).map(|_| ()), Err(Error::InvalidKey));
+            let (_, dk) = p.keygen().unwrap();
+            let mut bad_dk = dk.to_vec();
+            bad_dk[p.decaps_key_len() - 40] ^= 1;
+            assert_eq!(p.prepare_decaps_key(&bad_dk).map(|_| ()), Err(Error::InvalidKey));
+        }
+    }
+
+    #[test]
+    fn acvp() {
+        for (p, tag) in [(MlKemParam::MlKem768, "768"), (MlKemParam::MlKem1024, "1024")] {
+            let mut n = 0;
+            for v in vectors(&format!("mlkem{tag}_encapdecap.vec")) {
+                match v.get("function").map(String::as_str) {
+                    Some("encapsulation") => {
+                        let pek = p.prepare_encaps_key(&hex(&v, "ek")).unwrap();
+                        let (ct, ss) = pek.encaps_internal(&hex(&v, "m")).unwrap();
+                        assert_eq!(ct, hex(&v, "c"), "tcId={}", v["tcId"]);
+                        assert_eq!(ss.as_bytes(), &hex(&v, "k")[..]);
+                        n += 1;
+                    }
+                    Some("decapsulation") => {
+                        let pdk = p.prepare_decaps_key(&hex(&v, "dk")).unwrap();
+                        assert_eq!(pdk.decaps(&hex(&v, "c")).unwrap().as_bytes(), &hex(&v, "k")[..], "tcId={}", v["tcId"]);
+                        n += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(n > 0);
+        }
+    }
+}
+
+#[cfg(all(cpq_mldsa_prepared, feature = "os-rng"))]
+mod ml_dsa_prepared {
+    use clever_pq::ml_dsa::MlDsaParam;
+    use clever_pq::{Error, Randomness};
+
+    #[test]
+    fn matches_plain_api() {
+        for p in MlDsaParam::ALL {
+            for i in 0..10u8 {
+                let (pk, sk) = p.keygen().unwrap();
+                let ppk = p.prepare_public_key(&pk).unwrap();
+                let psk = p.prepare_secret_key(&sk).unwrap();
+                assert_eq!(psk.public_key(), &ppk);
+                let msg = [i; 77];
+                let sig = p.sign(&sk, &msg, b"ctx", Randomness::Deterministic).unwrap();
+                assert_eq!(psk.sign(&msg, b"ctx", Randomness::Deterministic).unwrap(), sig, "{}", p.name());
+                let hedged = [i; 32];
+                assert_eq!(
+                    psk.sign(&msg, b"", Randomness::Hedged(&hedged)).unwrap(),
+                    p.sign(&sk, &msg, b"", Randomness::Hedged(&hedged)).unwrap()
+                );
+                assert!(ppk.verify(&msg, b"ctx", &sig));
+                assert!(!ppk.verify(&msg, b"ctX", &sig));
+                let mut bad = sig.clone();
+                bad[11] ^= 1;
+                assert!(!ppk.verify(&msg, b"ctx", &bad));
+                assert!(!ppk.verify(&msg, b"ctx", &sig[1..]));
+                let os = psk.sign(&msg, b"", Randomness::Os).unwrap();
+                assert!(p.verify(&pk, &msg, b"", &os));
+            }
+            let (_, sk) = p.keygen().unwrap();
+            let mut bad_sk = sk.to_vec();
+            bad_sk[70] ^= 1; // inside tr
+            assert_eq!(p.prepare_secret_key(&bad_sk).map(|_| ()), Err(Error::InvalidKey));
+            let mut bad_sk = sk.to_vec();
+            let n = bad_sk.len();
+            bad_sk[n - 5] ^= 1; // inside t0
+            assert_eq!(p.prepare_secret_key(&bad_sk).map(|_| ()), Err(Error::InvalidKey));
+            let psk = p.prepare_secret_key(&sk).unwrap();
+            assert_eq!(psk.sign(b"m", &[0u8; 256], Randomness::Os), Err(Error::ContextTooLong(256)));
+        }
+    }
+}
