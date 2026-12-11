@@ -1136,3 +1136,166 @@ export fun slhdsa_reduce_fors_tree(
   set: U8, tree: U32, sk: &Slice<Secret<U8>>, plan: &Bytes, rows: &Slice<Secret<U8>>,
   pair: &mut Slice<Secret<U8>>, path: &mut Slice<Secret<U8>>
 ): Bool = slhReduceForsTree(set, tree, sk, plan, rows, pair, path)
+
+// ---- Prepared keys (opaque, same-build caches of the expanded key; not a wire format) ----
+//
+// A key used many times is expanded once into caller-owned buffers; later operations skip the
+// matrix sampling, hashing and key NTTs and give byte-identical results to the plain exports.
+// Public caches (pek / ppk) hold only public data. Secret caches (pdk / psk) hold the expanded
+// secret key: the caller must wipe them. prepare_dk / prepare_sk fill both caches and return the
+// FIPS key-check result (ML-DSA: recomputed t0 and tr must match). Sizes in words:
+//   ML-KEM-768  pek 3088 U16, pdk 784 U16    ML-KEM-1024 pek 5136 U16,  pdk 1040 U16
+//   ML-DSA-44   ppk 5136 U32, psk 3080 U32   ML-DSA-65   ppk 9232 U32,  psk 4360 U32
+//   ML-DSA-87   ppk 16400 U32, psk 5896 U32
+
+@noabort(strict)
+export fun pq_mldsa44_prepare_pk(ppk: &mut Array<U32, 5136>, pk: &Array<U8, 1312>) {
+  mldsa44PreparePk(ppk, pk)
+}
+
+@noabort(strict)
+export fun pq_mldsa44_prepare_sk(
+  ppk: &mut Array<U32, 5136>,
+  psk: &mut Array<Secret<U32>, 3080>,
+  sk: &Array<Secret<U8>, 2560>
+): Bool = mldsa44PrepareSk(ppk, psk, sk)
+
+@noabort(strict)
+export fun pq_mldsa44_sign_prepared(
+  sig: &mut Array<U8, 2420>,
+  ppk: &Array<U32, 5136>,
+  psk: &Array<Secret<U32>, 3080>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa44SignPrepared(sig, ppk, psk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa44_verify_prepared(
+  ppk: &Array<U32, 5136>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 2420>
+): Bool = mldsa44VerifyPrepared(ppk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mldsa65_prepare_pk(ppk: &mut Array<U32, 9232>, pk: &Array<U8, 1952>) {
+  mldsa65PreparePk(ppk, pk)
+}
+
+@noabort(strict)
+export fun pq_mldsa65_prepare_sk(
+  ppk: &mut Array<U32, 9232>,
+  psk: &mut Array<Secret<U32>, 4360>,
+  sk: &Array<Secret<U8>, 4032>
+): Bool = mldsa65PrepareSk(ppk, psk, sk)
+
+@noabort(strict)
+export fun pq_mldsa65_sign_prepared(
+  sig: &mut Array<U8, 3309>,
+  ppk: &Array<U32, 9232>,
+  psk: &Array<Secret<U32>, 4360>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa65SignPrepared(sig, ppk, psk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa65_verify_prepared(
+  ppk: &Array<U32, 9232>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 3309>
+): Bool = mldsa65VerifyPrepared(ppk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mldsa87_prepare_pk(ppk: &mut Array<U32, 16400>, pk: &Array<U8, 2592>) {
+  mldsa87PreparePk(ppk, pk)
+}
+
+@noabort(strict)
+export fun pq_mldsa87_prepare_sk(
+  ppk: &mut Array<U32, 16400>,
+  psk: &mut Array<Secret<U32>, 5896>,
+  sk: &Array<Secret<U8>, 4896>
+): Bool = mldsa87PrepareSk(ppk, psk, sk)
+
+@noabort(strict)
+export fun pq_mldsa87_sign_prepared(
+  sig: &mut Array<U8, 4627>,
+  ppk: &Array<U32, 16400>,
+  psk: &Array<Secret<U32>, 5896>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool = mldsa87SignPrepared(sig, ppk, psk, msg, ctx, rnd)
+
+@noabort(strict)
+export fun pq_mldsa87_verify_prepared(
+  ppk: &Array<U32, 16400>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 4627>
+): Bool = mldsa87VerifyPrepared(ppk, msg, ctx, sig)
+
+@noabort(strict)
+export fun pq_mlkem768_prepare_ek(pek: &mut Array<U16, 3088>, ek: &Array<U8, 1184>): Bool =
+  mlkem768PrepareEk(pek, ek)
+
+@noabort(strict)
+export fun pq_mlkem768_prepare_dk(
+  pek: &mut Array<U16, 3088>,
+  pdk: &mut Array<Secret<U16>, 784>,
+  dk: &Array<Secret<U8>, 2400>
+): Bool = mlkem768PrepareDk(pek, pdk, dk)
+
+@noabort(strict)
+export fun pq_mlkem768_encaps_prepared_internal(
+  ct: &mut Array<U8, 1088>,
+  ss: &mut Array<Secret<U8>, 32>,
+  pek: &Array<U16, 3088>,
+  m: &Array<Secret<U8>, 32>
+) {
+  mlkem768EncapsPrepared(ct, ss, pek, m)
+}
+
+@noabort(strict)
+export fun pq_mlkem768_decaps_prepared(
+  ss: &mut Array<Secret<U8>, 32>,
+  pek: &Array<U16, 3088>,
+  pdk: &Array<Secret<U16>, 784>,
+  ct: &Array<U8, 1088>
+) {
+  mlkem768DecapsPrepared(ss, pek, pdk, ct)
+}
+
+@noabort(strict)
+export fun pq_mlkem1024_prepare_ek(pek: &mut Array<U16, 5136>, ek: &Array<U8, 1568>): Bool =
+  mlkem1024PrepareEk(pek, ek)
+
+@noabort(strict)
+export fun pq_mlkem1024_prepare_dk(
+  pek: &mut Array<U16, 5136>,
+  pdk: &mut Array<Secret<U16>, 1040>,
+  dk: &Array<Secret<U8>, 3168>
+): Bool = mlkem1024PrepareDk(pek, pdk, dk)
+
+@noabort(strict)
+export fun pq_mlkem1024_encaps_prepared_internal(
+  ct: &mut Array<U8, 1568>,
+  ss: &mut Array<Secret<U8>, 32>,
+  pek: &Array<U16, 5136>,
+  m: &Array<Secret<U8>, 32>
+) {
+  mlkem1024EncapsPrepared(ct, ss, pek, m)
+}
+
+@noabort(strict)
+export fun pq_mlkem1024_decaps_prepared(
+  ss: &mut Array<Secret<U8>, 32>,
+  pek: &Array<U16, 5136>,
+  pdk: &Array<Secret<U16>, 1040>,
+  ct: &Array<U8, 1568>
+) {
+  mlkem1024DecapsPrepared(ss, pek, pdk, ct)
+}

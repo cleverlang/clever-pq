@@ -78,6 +78,56 @@ private fun dsaComputeRhoPP(
   shake256Secret(rhoPP, buf)
 }
 
+// ---- Prepared-key helpers ----
+private fun dsaStoreTr(dst: &mut Array<U32, 16>, tr: &Array<U8, 64>) {
+  for (w in 0u64 until 16u64) {
+    val b = 4u64 * w
+    dst[w] = tr[b].toU32() | (tr[b + 1u64].toU32() << 8) | (tr[b + 2u64].toU32() << 16) | (tr[b + 3u64].toU32() << 24)
+  }
+}
+
+private fun dsaLoadTr(tr: &mut Array<U8, 64>, src: &Array<U32, 16>) {
+  for (w in 0u64 until 16u64) {
+    val x = src[w]
+    tr[4u64 * w] = x.truncU8()
+    tr[4u64 * w + 1u64] = (x >> 8).truncU8()
+    tr[4u64 * w + 2u64] = (x >> 16).truncU8()
+    tr[4u64 * w + 3u64] = (x >> 24).truncU8()
+  }
+}
+
+private fun dsaStoreK(dst: &mut Array<Secret<U32>, 8>, key: &Array<Secret<U8>, 32>) {
+  for (w in 0u64 until 8u64) {
+    val b = 4u64 * w
+    dst[w] = key[b].toU32() | (key[b + 1u64].toU32() << 8) | (key[b + 2u64].toU32() << 16) | (key[b + 3u64].toU32() << 24)
+  }
+}
+
+private fun dsaLoadK(key: &mut Array<Secret<U8>, 32>, src: &Array<Secret<U32>, 8>) {
+  for (w in 0u64 until 8u64) {
+    val x = src[w]
+    key[4u64 * w] = x.truncU8()
+    key[4u64 * w + 1u64] = (x >> 8).truncU8()
+    key[4u64 * w + 2u64] = (x >> 16).truncU8()
+    key[4u64 * w + 3u64] = (x >> 24).truncU8()
+  }
+}
+
+private fun dsaPkTr(tr: &mut Array<U8, 64>, pk: &Bytes) {
+  var st: Array<U64, 25> = [0u64; 25]
+  val pos = shake256Absorb(st, 0u64, pk)
+  shake256Final(st, pos)
+  shake256SqueezeSmall(st, tr)
+}
+
+// NTT(t1 * 2^13) for one packed t1 polynomial, stored public.
+private fun dsaPrepareT1(dst: &mut Array<U32, 256>, packed: &Array<U8, 320>) {
+  var t1: Array<Secret<U32>, 256> = [0u32; 256]
+  dsaUnpackT1Shift13(t1, packed)
+  dsaNtt(t1)
+  for (c in 0u64 until 256u64) { dst[c] = declassify(t1[c]) }
+}
+
 // =========================================================================
 // ML-DSA-44: k=4, l=4, eta=2, tau=39, beta=78, gamma1=2^17, gamma2=95232, omega=80, c~=32
 // pk=1312, sk=2560, sig=2420
@@ -178,35 +228,18 @@ fun mldsa44Keygen(
   for (i in 0u64 until 64u64) { sk[64u64 + i] = tr[i] }
 }
 
-fun mldsa44SignMu(
+private fun mldsa44SignCore(
   sig: &mut Array<U8, 2420>,
-  sk: &Array<Secret<U8>, 2560>,
+  a: &Array<U32, 4096>,
+  s1: &Array<Secret<U32>, 1024>,
+  s2: &Array<Secret<U32>, 1024>,
+  t0: &Array<Secret<U32>, 1024>,
+  keyK: &Array<Secret<U8>, 32>,
   mu: &Array<U8, 64>,
   rnd: &Array<Secret<U8>, 32>
 ): Bool {
-  var rho: Array<U8, 32> = [0u8; 32]
-  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
-  for (i in 0u64 until 32u64) {
-    rho[i] = declassify(sk[i])
-    keyK[i] = sk[32u64 + i]
-  }
   var rhoPP: Array<Secret<U8>, 64> = [0u8; 64]
   dsaComputeRhoPP(rhoPP, keyK, rnd, mu)
-
-  var a: Array<U32, 4096> = [0u32; 4096]
-  dsa44ExpandA(a, rho)
-
-  var s1: Array<Secret<U32>, 1024> = [0u32; 1024]
-  var s2: Array<Secret<U32>, 1024> = [0u32; 1024]
-  var t0: Array<Secret<U32>, 1024> = [0u32; 1024]
-  for (i in 0u64 until 4u64) {
-    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
-    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(512u64 + 96u64 * i, 96u64))
-    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(896u64 + 416u64 * i, 416u64))
-    dsaNtt(s1.sub(256u64 * i, 256u64))
-    dsaNtt(s2.sub(256u64 * i, 256u64))
-    dsaNtt(t0.sub(256u64 * i, 256u64))
-  }
 
   var y: Array<Secret<U32>, 1024> = [0u32; 1024]
   var yhat: Array<Secret<U32>, 1024> = [0u32; 1024]
@@ -313,6 +346,37 @@ fun mldsa44SignMu(
   false
 }
 
+fun mldsa44SignMu(
+  sig: &mut Array<U8, 2420>,
+  sk: &Array<Secret<U8>, 2560>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) {
+    rho[i] = declassify(sk[i])
+    keyK[i] = sk[32u64 + i]
+  }
+
+  var a: Array<U32, 4096> = [0u32; 4096]
+  dsa44ExpandA(a, rho)
+
+  var s1: Array<Secret<U32>, 1024> = [0u32; 1024]
+  var s2: Array<Secret<U32>, 1024> = [0u32; 1024]
+  var t0: Array<Secret<U32>, 1024> = [0u32; 1024]
+  for (i in 0u64 until 4u64) {
+    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
+    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(512u64 + 96u64 * i, 96u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(896u64 + 416u64 * i, 416u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+
+  mldsa44SignCore(sig, a, s1, s2, t0, keyK, mu, rnd)
+}
+
 fun mldsa44SignInternal(
   sig: &mut Array<U8, 2420>,
   sk: &Array<Secret<U8>, 2560>,
@@ -339,6 +403,66 @@ fun mldsa44SignPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa44SignMu(sig, sk, mu, rnd)
+}
+
+fun mldsa44VerifyMuPrepared(ppk: &Array<U32, 5136>, mu: &Array<U8, 64>, sig: &Array<U8, 2420>): Bool {
+  var h: Array<U8, 1024> = [0u8; 1024]
+  if (!dsaUnpackHints(h, sig.sub(2336u64, 84u64), 4u64, 80u64)) { return false }
+
+  var z: Array<Secret<U32>, 1024> = [0u32; 1024]
+  var zBytes: Array<Secret<U8>, 576> = [0u8; 576]
+  var bad: Secret<U32> = 0u32
+  for (i in 0u64 until 4u64) {
+    for (j in 0u64 until 576u64) { zBytes[j] = sig[32u64 + 576u64 * i + j] }
+    dsaUnpackZ17(z.sub(256u64 * i, 256u64), zBytes)
+    bad = bad | dsaChkNorm(z.sub(256u64 * i, 256u64), 130994u32)
+    dsaNtt(z.sub(256u64 * i, 256u64))
+  }
+  if (declassify(bad != 0u32)) { return false }
+
+
+  var cPoly: Array<U32, 256> = [0u32; 256]
+  dsaSampleInBall(cPoly, sig.sub(0u64, 32u64), 39u64)
+  var cHat: Array<Secret<U32>, 256> = [0u32; 256]
+  for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
+  dsaNtt(cHat)
+
+  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var ct1: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var w1: Array<U32, 256> = [0u32; 256]
+  var w1Packed: Array<U8, 768> = [0u8; 768]
+  for (i in 0u64 until 4u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 4u64) {
+      dsaMulAcc(acc, ppk.sub(1024u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(az, acc)
+    dsaPointwiseMont(ct1, cHat, ppk.sub(4096u64 + 256u64 * i, 256u64))
+    dsaPolySubInPlace(az, ct1)
+    dsaInvNttMont(az)
+    for (group in 0u64 until 64u64) {
+      val c = 4u64 * group
+      val hintOff = 256u64 * i + c
+      val hint = Vec<U32, 4>(
+        h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+        h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+      )
+      val w = dsaUseHint44(hint, Vec<U32, 4>.load(az, c))
+      declassify(w).store(w1, c)
+    }
+    dsaPackW1_6Public(w1Packed.sub(192u64 * i, 192u64), w1)
+  }
+
+  var st: Array<U64, 25> = [0u64; 25]
+  var pos = shake256Absorb(st, 0u64, mu)
+  pos = shake256Absorb(st, pos, w1Packed)
+  shake256Final(st, pos)
+  var cPrime: Array<U8, 32> = [0u8; 32]
+  shake256SqueezeSmall(st, cPrime)
+  var diff = 0u8
+  for (i in 0u64 until 32u64) { diff = diff | (cPrime[i] ^ sig[i]) }
+  diff == 0u8
 }
 
 fun mldsa44VerifyMu(pk: &Array<U8, 1312>, mu: &Array<U8, 64>, sig: &Array<U8, 2420>): Bool {
@@ -439,6 +563,118 @@ fun mldsa44VerifyPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa44VerifyMu(pk, mu, sig)
+}
+
+fun mldsa44VerifyPrepared(
+  ppk: &Array<U32, 5136>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 2420>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(5120u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  mldsa44VerifyMuPrepared(ppk, mu, sig)
+}
+
+fun mldsa44SignPrepared(
+  sig: &mut Array<U8, 2420>,
+  ppk: &Array<U32, 5136>,
+  psk: &Array<Secret<U32>, 3080>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(5120u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  dsaLoadK(keyK, psk.sub(3072u64, 8u64))
+  mldsa44SignCore(sig, ppk.sub(0u64, 4096u64), psk.sub(0u64, 1024u64), psk.sub(1024u64, 1024u64), psk.sub(2048u64, 1024u64), keyK, mu, rnd)
+}
+
+// Prepared public key (U32 words): A-hat (4x4 polys, row-major) || NTT(t1 * 2^13) (4) || tr (16 words, LE).
+fun mldsa44PreparePk(ppk: &mut Array<U32, 5136>, pk: &Array<U8, 1312>) {
+  var rho: Array<U8, 32> = [0u8; 32]
+  rho.copyFrom(pk.sub(0u64, 32u64))
+  var a: Array<U32, 4096> = [0u32; 4096]
+  dsa44ExpandA(a, rho)
+  ppk.sub(0u64, 4096u64).copyFrom(a)
+  for (i in 0u64 until 4u64) {
+    dsaPrepareT1(ppk.sub(4096u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  dsaStoreTr(ppk.sub(5120u64, 16u64), tr)
+}
+
+// Prepared secret key (Secret U32 words): NTT(s1) (4) || NTT(s2) (4) || NTT(t0) (4) || K (8 words, LE),
+// used together with the prepared public key it fills. Recomputes t = A*s1 + s2 from the secret key and
+// returns false unless its t0 and tr = H(pk) match the encoded key (FIPS 204 sk consistency).
+fun mldsa44PrepareSk(
+  ppk: &mut Array<U32, 5136>,
+  psk: &mut Array<Secret<U32>, 3080>,
+  sk: &Array<Secret<U8>, 2560>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) { rho[i] = declassify(sk[i]) }
+  var a: Array<U32, 4096> = [0u32; 4096]
+  dsa44ExpandA(a, rho)
+  var s1: Array<Secret<U32>, 1024> = [0u32; 1024]
+  var s2: Array<Secret<U32>, 1024> = [0u32; 1024]
+  var t0: Array<Secret<U32>, 1024> = [0u32; 1024]
+  for (i in 0u64 until 4u64) {
+    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+  }
+  for (i in 0u64 until 4u64) {
+    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(512u64 + 96u64 * i, 96u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(896u64 + 416u64 * i, 416u64))
+  }
+  var pk: Array<U8, 1312> = [0u8; 1312]
+  pk.sub(0u64, 32u64).copyFrom(rho)
+  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var t1: Array<U32, 256> = [0u32; 256]
+  var t0Chk: Array<Secret<U32>, 256> = [0u32; 256]
+  var t0Packed: Array<Secret<U8>, 416> = [0u8; 416]
+  var diff: Secret<U8> = 0u8
+  for (i in 0u64 until 4u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 4u64) {
+      dsaMulAcc(acc, a.sub(1024u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(t, acc)
+    dsaInvNttMont(t)
+    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
+    for (c in 0u64 until 256u64) {
+      val (hi, lo) = dsaPower2Round(t[c])
+      t1[c] = declassify(hi)
+      t0Chk[c] = lo
+    }
+    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+    dsaPackT0(t0Packed, t0Chk)
+    for (b in 0u64 until 416u64) { diff = diff | (t0Packed[b] ^ sk[896u64 + 416u64 * i + b]) }
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  for (i in 0u64 until 64u64) { diff = diff | (tr[i] ^ sk[64u64 + i]) }
+  ppk.sub(0u64, 4096u64).copyFrom(a)
+  for (i in 0u64 until 4u64) {
+    dsaPrepareT1(ppk.sub(4096u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  dsaStoreTr(ppk.sub(5120u64, 16u64), tr)
+  psk.sub(0u64, 1024u64).copyFrom(s1)
+  psk.sub(1024u64, 1024u64).copyFrom(s2)
+  psk.sub(2048u64, 1024u64).copyFrom(t0)
+  dsaStoreK(psk.sub(3072u64, 8u64), sk.sub(32u64, 32u64))
+  declassify(diff == 0u8)
 }
 
 // =========================================================================
@@ -552,37 +788,18 @@ fun mldsa65Keygen(
   for (i in 0u64 until 64u64) { sk[64u64 + i] = tr[i] }
 }
 
-fun mldsa65SignMu(
+private fun mldsa65SignCore(
   sig: &mut Array<U8, 3309>,
-  sk: &Array<Secret<U8>, 4032>,
+  a: &Array<U32, 7680>,
+  s1: &Array<Secret<U32>, 1280>,
+  s2: &Array<Secret<U32>, 1536>,
+  t0: &Array<Secret<U32>, 1536>,
+  keyK: &Array<Secret<U8>, 32>,
   mu: &Array<U8, 64>,
   rnd: &Array<Secret<U8>, 32>
 ): Bool {
-  var rho: Array<U8, 32> = [0u8; 32]
-  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
-  for (i in 0u64 until 32u64) {
-    rho[i] = declassify(sk[i])
-    keyK[i] = sk[32u64 + i]
-  }
   var rhoPP: Array<Secret<U8>, 64> = [0u8; 64]
   dsaComputeRhoPP(rhoPP, keyK, rnd, mu)
-
-  var a: Array<U32, 7680> = [0u32; 7680]
-  dsa65ExpandA(a, rho)
-
-  var s1: Array<Secret<U32>, 1280> = [0u32; 1280]
-  var s2: Array<Secret<U32>, 1536> = [0u32; 1536]
-  var t0: Array<Secret<U32>, 1536> = [0u32; 1536]
-  for (i in 0u64 until 5u64) {
-    dsaUnpackEta4(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 128u64 * i, 128u64))
-    dsaNtt(s1.sub(256u64 * i, 256u64))
-  }
-  for (i in 0u64 until 6u64) {
-    dsaUnpackEta4(s2.sub(256u64 * i, 256u64), sk.sub(768u64 + 128u64 * i, 128u64))
-    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1536u64 + 416u64 * i, 416u64))
-    dsaNtt(s2.sub(256u64 * i, 256u64))
-    dsaNtt(t0.sub(256u64 * i, 256u64))
-  }
 
   var y: Array<Secret<U32>, 1280> = [0u32; 1280]
   var yhat: Array<Secret<U32>, 1280> = [0u32; 1280]
@@ -688,6 +905,39 @@ fun mldsa65SignMu(
   false
 }
 
+fun mldsa65SignMu(
+  sig: &mut Array<U8, 3309>,
+  sk: &Array<Secret<U8>, 4032>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) {
+    rho[i] = declassify(sk[i])
+    keyK[i] = sk[32u64 + i]
+  }
+
+  var a: Array<U32, 7680> = [0u32; 7680]
+  dsa65ExpandA(a, rho)
+
+  var s1: Array<Secret<U32>, 1280> = [0u32; 1280]
+  var s2: Array<Secret<U32>, 1536> = [0u32; 1536]
+  var t0: Array<Secret<U32>, 1536> = [0u32; 1536]
+  for (i in 0u64 until 5u64) {
+    dsaUnpackEta4(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 128u64 * i, 128u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+  }
+  for (i in 0u64 until 6u64) {
+    dsaUnpackEta4(s2.sub(256u64 * i, 256u64), sk.sub(768u64 + 128u64 * i, 128u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1536u64 + 416u64 * i, 416u64))
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+
+  mldsa65SignCore(sig, a, s1, s2, t0, keyK, mu, rnd)
+}
+
 fun mldsa65SignInternal(
   sig: &mut Array<U8, 3309>,
   sk: &Array<Secret<U8>, 4032>,
@@ -714,6 +964,66 @@ fun mldsa65SignPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa65SignMu(sig, sk, mu, rnd)
+}
+
+fun mldsa65VerifyMuPrepared(ppk: &Array<U32, 9232>, mu: &Array<U8, 64>, sig: &Array<U8, 3309>): Bool {
+  var h: Array<U8, 1536> = [0u8; 1536]
+  if (!dsaUnpackHints(h, sig.sub(3248u64, 61u64), 6u64, 55u64)) { return false }
+
+  var z: Array<Secret<U32>, 1280> = [0u32; 1280]
+  var zBytes: Array<Secret<U8>, 640> = [0u8; 640]
+  var bad: Secret<U32> = 0u32
+  for (i in 0u64 until 5u64) {
+    for (j in 0u64 until 640u64) { zBytes[j] = sig[48u64 + 640u64 * i + j] }
+    dsaUnpackZ19(z.sub(256u64 * i, 256u64), zBytes)
+    bad = bad | dsaChkNorm(z.sub(256u64 * i, 256u64), 524092u32)
+    dsaNtt(z.sub(256u64 * i, 256u64))
+  }
+  if (declassify(bad != 0u32)) { return false }
+
+
+  var cPoly: Array<U32, 256> = [0u32; 256]
+  dsaSampleInBall(cPoly, sig.sub(0u64, 48u64), 49u64)
+  var cHat: Array<Secret<U32>, 256> = [0u32; 256]
+  for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
+  dsaNtt(cHat)
+
+  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var ct1: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var w1: Array<U32, 256> = [0u32; 256]
+  var w1Packed: Array<U8, 768> = [0u8; 768]
+  for (i in 0u64 until 6u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 5u64) {
+      dsaMulAcc(acc, ppk.sub(1280u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(az, acc)
+    dsaPointwiseMont(ct1, cHat, ppk.sub(7680u64 + 256u64 * i, 256u64))
+    dsaPolySubInPlace(az, ct1)
+    dsaInvNttMont(az)
+    for (group in 0u64 until 64u64) {
+      val c = 4u64 * group
+      val hintOff = 256u64 * i + c
+      val hint = Vec<U32, 4>(
+        h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+        h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+      )
+      val w = dsaUseHint65(hint, Vec<U32, 4>.load(az, c))
+      declassify(w).store(w1, c)
+    }
+    dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
+  }
+
+  var st: Array<U64, 25> = [0u64; 25]
+  var pos = shake256Absorb(st, 0u64, mu)
+  pos = shake256Absorb(st, pos, w1Packed)
+  shake256Final(st, pos)
+  var cPrime: Array<U8, 48> = [0u8; 48]
+  shake256SqueezeSmall(st, cPrime)
+  var diff = 0u8
+  for (i in 0u64 until 48u64) { diff = diff | (cPrime[i] ^ sig[i]) }
+  diff == 0u8
 }
 
 fun mldsa65VerifyMu(pk: &Array<U8, 1952>, mu: &Array<U8, 64>, sig: &Array<U8, 3309>): Bool {
@@ -818,6 +1128,118 @@ fun mldsa65VerifyPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa65VerifyMu(pk, mu, sig)
+}
+
+fun mldsa65VerifyPrepared(
+  ppk: &Array<U32, 9232>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 3309>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(9216u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  mldsa65VerifyMuPrepared(ppk, mu, sig)
+}
+
+fun mldsa65SignPrepared(
+  sig: &mut Array<U8, 3309>,
+  ppk: &Array<U32, 9232>,
+  psk: &Array<Secret<U32>, 4360>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(9216u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  dsaLoadK(keyK, psk.sub(4352u64, 8u64))
+  mldsa65SignCore(sig, ppk.sub(0u64, 7680u64), psk.sub(0u64, 1280u64), psk.sub(1280u64, 1536u64), psk.sub(2816u64, 1536u64), keyK, mu, rnd)
+}
+
+// Prepared public key (U32 words): A-hat (6x5 polys, row-major) || NTT(t1 * 2^13) (6) || tr (16 words, LE).
+fun mldsa65PreparePk(ppk: &mut Array<U32, 9232>, pk: &Array<U8, 1952>) {
+  var rho: Array<U8, 32> = [0u8; 32]
+  rho.copyFrom(pk.sub(0u64, 32u64))
+  var a: Array<U32, 7680> = [0u32; 7680]
+  dsa65ExpandA(a, rho)
+  ppk.sub(0u64, 7680u64).copyFrom(a)
+  for (i in 0u64 until 6u64) {
+    dsaPrepareT1(ppk.sub(7680u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  dsaStoreTr(ppk.sub(9216u64, 16u64), tr)
+}
+
+// Prepared secret key (Secret U32 words): NTT(s1) (5) || NTT(s2) (6) || NTT(t0) (6) || K (8 words, LE),
+// used together with the prepared public key it fills. Recomputes t = A*s1 + s2 from the secret key and
+// returns false unless its t0 and tr = H(pk) match the encoded key (FIPS 204 sk consistency).
+fun mldsa65PrepareSk(
+  ppk: &mut Array<U32, 9232>,
+  psk: &mut Array<Secret<U32>, 4360>,
+  sk: &Array<Secret<U8>, 4032>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) { rho[i] = declassify(sk[i]) }
+  var a: Array<U32, 7680> = [0u32; 7680]
+  dsa65ExpandA(a, rho)
+  var s1: Array<Secret<U32>, 1280> = [0u32; 1280]
+  var s2: Array<Secret<U32>, 1536> = [0u32; 1536]
+  var t0: Array<Secret<U32>, 1536> = [0u32; 1536]
+  for (i in 0u64 until 5u64) {
+    dsaUnpackEta4(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 128u64 * i, 128u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+  }
+  for (i in 0u64 until 6u64) {
+    dsaUnpackEta4(s2.sub(256u64 * i, 256u64), sk.sub(768u64 + 128u64 * i, 128u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1536u64 + 416u64 * i, 416u64))
+  }
+  var pk: Array<U8, 1952> = [0u8; 1952]
+  pk.sub(0u64, 32u64).copyFrom(rho)
+  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var t1: Array<U32, 256> = [0u32; 256]
+  var t0Chk: Array<Secret<U32>, 256> = [0u32; 256]
+  var t0Packed: Array<Secret<U8>, 416> = [0u8; 416]
+  var diff: Secret<U8> = 0u8
+  for (i in 0u64 until 6u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 5u64) {
+      dsaMulAcc(acc, a.sub(1280u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(t, acc)
+    dsaInvNttMont(t)
+    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
+    for (c in 0u64 until 256u64) {
+      val (hi, lo) = dsaPower2Round(t[c])
+      t1[c] = declassify(hi)
+      t0Chk[c] = lo
+    }
+    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+    dsaPackT0(t0Packed, t0Chk)
+    for (b in 0u64 until 416u64) { diff = diff | (t0Packed[b] ^ sk[1536u64 + 416u64 * i + b]) }
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  for (i in 0u64 until 64u64) { diff = diff | (tr[i] ^ sk[64u64 + i]) }
+  ppk.sub(0u64, 7680u64).copyFrom(a)
+  for (i in 0u64 until 6u64) {
+    dsaPrepareT1(ppk.sub(7680u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  dsaStoreTr(ppk.sub(9216u64, 16u64), tr)
+  psk.sub(0u64, 1280u64).copyFrom(s1)
+  psk.sub(1280u64, 1536u64).copyFrom(s2)
+  psk.sub(2816u64, 1536u64).copyFrom(t0)
+  dsaStoreK(psk.sub(4352u64, 8u64), sk.sub(32u64, 32u64))
+  declassify(diff == 0u8)
 }
 
 // =========================================================================
@@ -931,37 +1353,18 @@ fun mldsa87Keygen(
   for (i in 0u64 until 64u64) { sk[64u64 + i] = tr[i] }
 }
 
-fun mldsa87SignMu(
+private fun mldsa87SignCore(
   sig: &mut Array<U8, 4627>,
-  sk: &Array<Secret<U8>, 4896>,
+  a: &Array<U32, 14336>,
+  s1: &Array<Secret<U32>, 1792>,
+  s2: &Array<Secret<U32>, 2048>,
+  t0: &Array<Secret<U32>, 2048>,
+  keyK: &Array<Secret<U8>, 32>,
   mu: &Array<U8, 64>,
   rnd: &Array<Secret<U8>, 32>
 ): Bool {
-  var rho: Array<U8, 32> = [0u8; 32]
-  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
-  for (i in 0u64 until 32u64) {
-    rho[i] = declassify(sk[i])
-    keyK[i] = sk[32u64 + i]
-  }
   var rhoPP: Array<Secret<U8>, 64> = [0u8; 64]
   dsaComputeRhoPP(rhoPP, keyK, rnd, mu)
-
-  var a: Array<U32, 14336> = [0u32; 14336]
-  dsa87ExpandA(a, rho)
-
-  var s1: Array<Secret<U32>, 1792> = [0u32; 1792]
-  var s2: Array<Secret<U32>, 2048> = [0u32; 2048]
-  var t0: Array<Secret<U32>, 2048> = [0u32; 2048]
-  for (i in 0u64 until 7u64) {
-    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
-    dsaNtt(s1.sub(256u64 * i, 256u64))
-  }
-  for (i in 0u64 until 8u64) {
-    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(800u64 + 96u64 * i, 96u64))
-    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1568u64 + 416u64 * i, 416u64))
-    dsaNtt(s2.sub(256u64 * i, 256u64))
-    dsaNtt(t0.sub(256u64 * i, 256u64))
-  }
 
   var y: Array<Secret<U32>, 1792> = [0u32; 1792]
   var yhat: Array<Secret<U32>, 1792> = [0u32; 1792]
@@ -1072,6 +1475,39 @@ fun mldsa87SignMu(
   false
 }
 
+fun mldsa87SignMu(
+  sig: &mut Array<U8, 4627>,
+  sk: &Array<Secret<U8>, 4896>,
+  mu: &Array<U8, 64>,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) {
+    rho[i] = declassify(sk[i])
+    keyK[i] = sk[32u64 + i]
+  }
+
+  var a: Array<U32, 14336> = [0u32; 14336]
+  dsa87ExpandA(a, rho)
+
+  var s1: Array<Secret<U32>, 1792> = [0u32; 1792]
+  var s2: Array<Secret<U32>, 2048> = [0u32; 2048]
+  var t0: Array<Secret<U32>, 2048> = [0u32; 2048]
+  for (i in 0u64 until 7u64) {
+    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+  }
+  for (i in 0u64 until 8u64) {
+    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(800u64 + 96u64 * i, 96u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1568u64 + 416u64 * i, 416u64))
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+
+  mldsa87SignCore(sig, a, s1, s2, t0, keyK, mu, rnd)
+}
+
 fun mldsa87SignInternal(
   sig: &mut Array<U8, 4627>,
   sk: &Array<Secret<U8>, 4896>,
@@ -1098,6 +1534,66 @@ fun mldsa87SignPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa87SignMu(sig, sk, mu, rnd)
+}
+
+fun mldsa87VerifyMuPrepared(ppk: &Array<U32, 16400>, mu: &Array<U8, 64>, sig: &Array<U8, 4627>): Bool {
+  var h: Array<U8, 2048> = [0u8; 2048]
+  if (!dsaUnpackHints(h, sig.sub(4544u64, 83u64), 8u64, 75u64)) { return false }
+
+  var z: Array<Secret<U32>, 1792> = [0u32; 1792]
+  var zBytes: Array<Secret<U8>, 640> = [0u8; 640]
+  var bad: Secret<U32> = 0u32
+  for (i in 0u64 until 7u64) {
+    for (j in 0u64 until 640u64) { zBytes[j] = sig[64u64 + 640u64 * i + j] }
+    dsaUnpackZ19(z.sub(256u64 * i, 256u64), zBytes)
+    bad = bad | dsaChkNorm(z.sub(256u64 * i, 256u64), 524168u32)
+    dsaNtt(z.sub(256u64 * i, 256u64))
+  }
+  if (declassify(bad != 0u32)) { return false }
+
+
+  var cPoly: Array<U32, 256> = [0u32; 256]
+  dsaSampleInBall(cPoly, sig.sub(0u64, 64u64), 60u64)
+  var cHat: Array<Secret<U32>, 256> = [0u32; 256]
+  for (i in 0u64 until 256u64) { cHat[i] = cPoly[i] }
+  dsaNtt(cHat)
+
+  var az: Array<Secret<U32>, 256> = [0u32; 256]
+  var ct1: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var w1: Array<U32, 256> = [0u32; 256]
+  var w1Packed: Array<U8, 1024> = [0u8; 1024]
+  for (i in 0u64 until 8u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 7u64) {
+      dsaMulAcc(acc, ppk.sub(1792u64 * i + 256u64 * j, 256u64), z.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(az, acc)
+    dsaPointwiseMont(ct1, cHat, ppk.sub(14336u64 + 256u64 * i, 256u64))
+    dsaPolySubInPlace(az, ct1)
+    dsaInvNttMont(az)
+    for (group in 0u64 until 64u64) {
+      val c = 4u64 * group
+      val hintOff = 256u64 * i + c
+      val hint = Vec<U32, 4>(
+        h[hintOff].toU32(), h[hintOff + 1u64].toU32(),
+        h[hintOff + 2u64].toU32(), h[hintOff + 3u64].toU32()
+      )
+      val w = dsaUseHint65(hint, Vec<U32, 4>.load(az, c))
+      declassify(w).store(w1, c)
+    }
+    dsaPackW1_4Public(w1Packed.sub(128u64 * i, 128u64), w1)
+  }
+
+  var st: Array<U64, 25> = [0u64; 25]
+  var pos = shake256Absorb(st, 0u64, mu)
+  pos = shake256Absorb(st, pos, w1Packed)
+  shake256Final(st, pos)
+  var cPrime: Array<U8, 64> = [0u8; 64]
+  shake256SqueezeSmall(st, cPrime)
+  var diff = 0u8
+  for (i in 0u64 until 64u64) { diff = diff | (cPrime[i] ^ sig[i]) }
+  diff == 0u8
 }
 
 fun mldsa87VerifyMu(pk: &Array<U8, 2592>, mu: &Array<U8, 64>, sig: &Array<U8, 4627>): Bool {
@@ -1202,4 +1698,116 @@ fun mldsa87VerifyPure(
   var mu: Array<U8, 64> = [0u8; 64]
   dsaComputeMuPure(mu, tr, ctx, msg)
   mldsa87VerifyMu(pk, mu, sig)
+}
+
+fun mldsa87VerifyPrepared(
+  ppk: &Array<U32, 16400>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  sig: &Array<U8, 4627>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(16384u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  mldsa87VerifyMuPrepared(ppk, mu, sig)
+}
+
+fun mldsa87SignPrepared(
+  sig: &mut Array<U8, 4627>,
+  ppk: &Array<U32, 16400>,
+  psk: &Array<Secret<U32>, 5896>,
+  msg: &Bytes,
+  ctx: &Bytes,
+  rnd: &Array<Secret<U8>, 32>
+): Bool {
+  if (ctx.len > 255u64) { return false }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaLoadTr(tr, ppk.sub(16384u64, 16u64))
+  var mu: Array<U8, 64> = [0u8; 64]
+  dsaComputeMuPure(mu, tr, ctx, msg)
+  var keyK: Array<Secret<U8>, 32> = [0u8; 32]
+  dsaLoadK(keyK, psk.sub(5888u64, 8u64))
+  mldsa87SignCore(sig, ppk.sub(0u64, 14336u64), psk.sub(0u64, 1792u64), psk.sub(1792u64, 2048u64), psk.sub(3840u64, 2048u64), keyK, mu, rnd)
+}
+
+// Prepared public key (U32 words): A-hat (8x7 polys, row-major) || NTT(t1 * 2^13) (8) || tr (16 words, LE).
+fun mldsa87PreparePk(ppk: &mut Array<U32, 16400>, pk: &Array<U8, 2592>) {
+  var rho: Array<U8, 32> = [0u8; 32]
+  rho.copyFrom(pk.sub(0u64, 32u64))
+  var a: Array<U32, 14336> = [0u32; 14336]
+  dsa87ExpandA(a, rho)
+  ppk.sub(0u64, 14336u64).copyFrom(a)
+  for (i in 0u64 until 8u64) {
+    dsaPrepareT1(ppk.sub(14336u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  dsaStoreTr(ppk.sub(16384u64, 16u64), tr)
+}
+
+// Prepared secret key (Secret U32 words): NTT(s1) (7) || NTT(s2) (8) || NTT(t0) (8) || K (8 words, LE),
+// used together with the prepared public key it fills. Recomputes t = A*s1 + s2 from the secret key and
+// returns false unless its t0 and tr = H(pk) match the encoded key (FIPS 204 sk consistency).
+fun mldsa87PrepareSk(
+  ppk: &mut Array<U32, 16400>,
+  psk: &mut Array<Secret<U32>, 5896>,
+  sk: &Array<Secret<U8>, 4896>
+): Bool {
+  var rho: Array<U8, 32> = [0u8; 32]
+  for (i in 0u64 until 32u64) { rho[i] = declassify(sk[i]) }
+  var a: Array<U32, 14336> = [0u32; 14336]
+  dsa87ExpandA(a, rho)
+  var s1: Array<Secret<U32>, 1792> = [0u32; 1792]
+  var s2: Array<Secret<U32>, 2048> = [0u32; 2048]
+  var t0: Array<Secret<U32>, 2048> = [0u32; 2048]
+  for (i in 0u64 until 7u64) {
+    dsaUnpackEta2(s1.sub(256u64 * i, 256u64), sk.sub(128u64 + 96u64 * i, 96u64))
+    dsaNtt(s1.sub(256u64 * i, 256u64))
+  }
+  for (i in 0u64 until 8u64) {
+    dsaUnpackEta2(s2.sub(256u64 * i, 256u64), sk.sub(800u64 + 96u64 * i, 96u64))
+    dsaUnpackT0(t0.sub(256u64 * i, 256u64), sk.sub(1568u64 + 416u64 * i, 416u64))
+  }
+  var pk: Array<U8, 2592> = [0u8; 2592]
+  pk.sub(0u64, 32u64).copyFrom(rho)
+  var t: Array<Secret<U32>, 256> = [0u32; 256]
+  var acc: Array<Secret<U64>, 256> = [0u64; 256]
+  var t1: Array<U32, 256> = [0u32; 256]
+  var t0Chk: Array<Secret<U32>, 256> = [0u32; 256]
+  var t0Packed: Array<Secret<U8>, 416> = [0u8; 416]
+  var diff: Secret<U8> = 0u8
+  for (i in 0u64 until 8u64) {
+    acc.fill(0u64)
+    for (j in 0u64 until 7u64) {
+      dsaMulAcc(acc, a.sub(1792u64 * i + 256u64 * j, 256u64), s1.sub(256u64 * j, 256u64))
+    }
+    dsaAccReduce(t, acc)
+    dsaInvNttMont(t)
+    dsaPolyAdd(t, s2.sub(256u64 * i, 256u64))
+    for (c in 0u64 until 256u64) {
+      val (hi, lo) = dsaPower2Round(t[c])
+      t1[c] = declassify(hi)
+      t0Chk[c] = lo
+    }
+    dsaPackT1(pk.sub(32u64 + 320u64 * i, 320u64), t1)
+    dsaPackT0(t0Packed, t0Chk)
+    for (b in 0u64 until 416u64) { diff = diff | (t0Packed[b] ^ sk[1568u64 + 416u64 * i + b]) }
+    dsaNtt(s2.sub(256u64 * i, 256u64))
+    dsaNtt(t0.sub(256u64 * i, 256u64))
+  }
+  var tr: Array<U8, 64> = [0u8; 64]
+  dsaPkTr(tr, pk)
+  for (i in 0u64 until 64u64) { diff = diff | (tr[i] ^ sk[64u64 + i]) }
+  ppk.sub(0u64, 14336u64).copyFrom(a)
+  for (i in 0u64 until 8u64) {
+    dsaPrepareT1(ppk.sub(14336u64 + 256u64 * i, 256u64), pk.sub(32u64 + 320u64 * i, 320u64))
+  }
+  dsaStoreTr(ppk.sub(16384u64, 16u64), tr)
+  psk.sub(0u64, 1792u64).copyFrom(s1)
+  psk.sub(1792u64, 2048u64).copyFrom(s2)
+  psk.sub(3840u64, 2048u64).copyFrom(t0)
+  dsaStoreK(psk.sub(5888u64, 8u64), sk.sub(32u64, 32u64))
+  declassify(diff == 0u8)
 }

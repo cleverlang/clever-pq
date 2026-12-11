@@ -78,7 +78,7 @@ python3 -I tools/wasm_traps.py dist/clever_pq.llvm.wasm > "$OUT/traps_llvm.log" 
   || { cat "$OUT/traps_llvm.log"; fail "reachable trap in dist/clever_pq.llvm.wasm"; }
 echo "   dist/ current; 0 C traps; 0 reachable trap checks in both Wasm modules"
 
-step "4. native ML-KEM, ML-DSA and SLH-DSA ACVP and signer fault tests"
+step "4. native ML-KEM, ML-DSA and SLH-DSA ACVP, prepared-key and signer fault tests"
 [[ -f $SLH_VECTORS/sha2_128s_keygen.vec ]] ||
   fail "SLH-DSA vectors missing. Run tools/import_slhdsa_acvp.py <fastslhdsa>/vectors/acvp"
 native=(-O3 "$native_flag")
@@ -93,10 +93,11 @@ for mode in native sanitized; do
   else
     clang "${flags[@]}" -w -c dist/clever_pq.c -o "$OUT/pq-$mode.o"
   fi
-  for test in test_acvp test_slhdsa_acvp test_slhdsa_fault; do
+  for test in test_acvp test_prepared test_slhdsa_acvp test_slhdsa_fault; do
     clang "${flags[@]}" -pthread -I dist "tests/c/$test.c" "$OUT/pq-$mode.o" -o "$OUT/$test-$mode"
   done
   "$OUT/test_acvp-$mode" | grep -Fx 'ACVP SUMMARY: 1085 assertions passed, 0 failed'
+  "$OUT/test_prepared-$mode" 100 | grep -Fx 'PREPARED SUMMARY: 6500 assertions passed, 0 failed'
   if [[ $mode == native ]]; then
     "$OUT/test_slhdsa_acvp-$mode" | grep -Fx 'SLH-DSA ACVP SUMMARY: 2784 assertions passed, 0 failed'
   else
@@ -126,6 +127,8 @@ for wasm in dist/clever_pq.wasm dist/clever_pq.llvm.wasm; do
   node --no-maglev tests/wasm/test_wasm.mjs "$wasm" | tee "$wasm_log"
   grep -Fxq "WASM ACVP ($wasm): 1085 passed, 0 failed" "$wasm_log" ||
     fail "unexpected ACVP assertion count on $wasm"
+  grep -Fxq "WASM PREPARED ACVP ($wasm): 455 passed, 0 failed" "$wasm_log" ||
+    fail "unexpected prepared-key ACVP assertion count on $wasm"
   slh_log="$OUT/$(basename "$wasm").slhdsa.log"
   node --no-maglev tests/wasm/test_slhdsa_wasm.mjs "$wasm" | tee "$slh_log"
   grep -Fxq "WASM SLH-DSA ACVP ($wasm): 1248 passed, 0 failed" "$slh_log" ||
