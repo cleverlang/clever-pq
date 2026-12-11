@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>dev.cleverlang</groupId>
   <artifactId>clever-pq</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>clever-pq</name>
   <description>JNI bindings for clever-pq (FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA)</description>
   <properties>

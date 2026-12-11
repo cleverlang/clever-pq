@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageId>CleverPq</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Description>P/Invoke bindings for clever-pq (FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA)</Description>
   </PropertyGroup>
 </Project>

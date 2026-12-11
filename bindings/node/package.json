@@ -1,6 +1,6 @@
 {
   "name": "clever-pq",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Formally verified, constant-time SLH-DSA (FIPS 205, all 12 sets), ML-KEM (FIPS 203) and ML-DSA (FIPS 204) in WebAssembly. Zero dependencies; Node.js, Deno, Bun and browsers.",
   "type": "module",
   "main": "./index.mjs",

@@ -28,6 +28,9 @@ const MLDSA_SETS: [&str; 3] = ["44", "65", "87"];
 const MLDSA_OPS: [&str; 7] = [
     "keygen_internal", "sign_internal", "sign", "sign_mu", "verify_internal", "verify", "verify_mu",
 ];
+// Prepared-key API (clever-pq 0.2+). Optional: older amalgamations simply lack these.
+const MLKEM_PREPARED_OPS: [&str; 4] = ["prepare_ek", "prepare_dk", "encaps_prepared_internal", "decaps_prepared"];
+const MLDSA_PREPARED_OPS: [&str; 4] = ["prepare_pk", "prepare_sk", "sign_prepared", "verify_prepared"];
 
 fn env_paths(name: &str) -> Option<Vec<PathBuf>> {
     let v = env::var_os(name)?;
@@ -69,7 +72,7 @@ fn main() {
     // Each enabled family that the header(s) export gets a `cpq_<family>` cfg, which gates its
     // module. An enabled but absent family is compiled out with a warning, so the crate also
     // builds against partial sources (e.g. a standalone SLH-DSA build).
-    println!("cargo:rustc-check-cfg=cfg(cpq_slhdsa, cpq_mlkem, cpq_mldsa)");
+    println!("cargo:rustc-check-cfg=cfg(cpq_slhdsa, cpq_mlkem, cpq_mldsa, cpq_mlkem_prepared, cpq_mldsa_prepared)");
     let families = [
         ("slh-dsa", "SLH_DSA", "cpq_slhdsa", cross("pq_slhdsa_", &SLH_SETS, &SLH_OPS)),
         ("ml-kem", "ML_KEM", "cpq_mlkem", cross("pq_mlkem", &MLKEM_SETS, &MLKEM_OPS)),
@@ -92,6 +95,19 @@ fn main() {
         } else {
             panic!("clever-pq: {headers:?} exports only {} of the {} `{feature}` functions",
                 symbols.len() - missing, symbols.len());
+        }
+    }
+    for (feature, env_name, cfg, symbols) in [
+        ("ml-kem", "ML_KEM", "cpq_mlkem_prepared", cross("pq_mlkem", &MLKEM_SETS, &MLKEM_PREPARED_OPS)),
+        ("ml-dsa", "ML_DSA", "cpq_mldsa_prepared", cross("pq_mldsa", &MLDSA_SETS, &MLDSA_PREPARED_OPS)),
+    ] {
+        if env::var_os(format!("CARGO_FEATURE_{env_name}")).is_none() {
+            continue;
+        }
+        if symbols.iter().all(|s| exported.contains(&format!("{s}("))) {
+            println!("cargo:rustc-cfg={cfg}");
+        } else {
+            println!("cargo:warning=clever-pq: {headers:?} has no `{feature}` prepared-key API; it is compiled out");
         }
     }
     if built == 0 {

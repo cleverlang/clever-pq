@@ -1,7 +1,7 @@
 # clever-pq
 
 Fast, formally verified **ML-KEM**, **ML-DSA** and **SLH-DSA** (FIPS 203 / 204 / 205) written in Clever, shipped as one zero-dependency C file plus prebuilt WebAssembly for 11 languages.
-140/140 `@noabort(strict)` exports, 0 `unsafe`, 542 Lean 4 theorems and compiler-enforced `Secret<..>` constant-time types, with fault-hardened SLH-DSA signing by default.
+160/160 `@noabort(strict)` exports, 0 `unsafe`, 542 Lean 4 theorems and compiler-enforced `Secret<..>` constant-time types, with fault-hardened SLH-DSA signing by default.
 
 ## Benchmarks
 
@@ -10,6 +10,8 @@ Interactive charts (all 12 SLH-DSA sets, Wasm, linear/log views): **[cleverlang.
 <img alt="ML-KEM and ML-DSA: geomean speedup vs OpenSSL for clever-pq, libcrux, liboqs and RustCrypto" src="docs/charts/mlkem-mldsa.png" width="920">
 
 ML-KEM 3.52× / 4.46× and ML-DSA 3.90× / 2.05× OpenSSL (M5 Max / Zen 5), ahead of every other library in all four cards.
+
+**Prepared keys (new in 0.2.0).** A key used many times can be expanded once (`prepare_*`), so later operations skip the matrix sampling and hashing. Prepared ML-KEM encaps is 2.7–3.0× faster than plain, and prepared ML-DSA verify is 2.6–3.7× faster. clever-pq is faster than [rscrypto](https://github.com/loadingalias/rscrypto) in both modes on M5 Max: plain clever-pq vs typed rscrypto on all 15 operations (geomean 1.49×), and prepared vs prepared on all 10 (1.17–1.79×, geomean 1.38×). [Details](BENCHMARKS.md#ml-kem-and-ml-dsa-vs-rscrypto-with-prepared-keys).
 
 <img alt="SLH-DSA-SHA2-128s on AMD EPYC Zen 5: speed vs OpenSSL, library to library" src="docs/charts/slhdsa-zen5.png" width="920">
 
@@ -55,7 +57,19 @@ let sig = p.sign_hardened(&sk, b"message", b"ctx", Randomness::Os)?;
 assert!(p.verify(&pk, b"message", b"ctx", &sig));
 ```
 
-Every other language: [`bindings/`](bindings/).
+Reusing a key? Prepare it once (C: `pq_mldsa65_prepare_pk` / `pq_mldsa65_verify_prepared`, and the same for ML-KEM):
+
+```rust
+use clever_pq::{ml_dsa::MlDsaParam, Randomness};
+
+let p = MlDsaParam::MlDsa65;
+let (pk, sk) = p.keygen()?;
+let (psk, ppk) = (p.prepare_secret_key(&sk)?, p.prepare_public_key(&pk)?); // once per key
+let sig = psk.sign(b"message", b"ctx", Randomness::Os)?;
+assert!(ppk.verify(b"message", b"ctx", &sig)); // ~3× faster than p.verify(&pk, ..)
+```
+
+Every other language: [`bindings/`](bindings/). Prepared keys are in C/C++, Wasm and Rust so far.
 
 ## Docs & License
 

@@ -162,6 +162,20 @@ impl<const N: usize> Drop for Scratch<N> {
     }
 }
 
+/// Secret machine words (a prepared secret key), wiped on drop.
+#[allow(dead_code)] // unused in some feature combinations
+pub(crate) struct SecretWords<T: Copy + Default>(pub(crate) Box<[T]>);
+
+impl<T: Copy + Default> Drop for SecretWords<T> {
+    fn drop(&mut self) {
+        for w in self.0.iter_mut() {
+            // SAFETY: `w` is a valid, aligned, exclusive reference.
+            unsafe { core::ptr::write_volatile(w, T::default()) };
+        }
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub(crate) fn wipe(buf: &mut [u8]) {
     for b in buf.iter_mut() {
         // SAFETY: `b` is a valid, aligned, exclusive reference.

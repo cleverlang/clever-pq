@@ -199,3 +199,168 @@ impl MlDsaParam {
         unsafe { (self.fns().verify_mu)(pk.as_ptr(), mu.as_ptr(), sig.as_ptr()) }
     }
 }
+
+// ---- Prepared keys ----
+
+#[cfg(cpq_mldsa_prepared)]
+mod prepared_ffi {
+    macro_rules! ffi_prepared {
+        ($module:ident, $tag:literal) => {
+            pub(super) mod $module {
+                extern "C" {
+                    #[link_name = concat!("pq_mldsa", $tag, "_prepare_pk")]
+                    pub fn prepare_pk(ppk: *mut u32, pk: *const u8);
+                    #[link_name = concat!("pq_mldsa", $tag, "_prepare_sk")]
+                    pub fn prepare_sk(ppk: *mut u32, psk: *mut u32, sk: *const u8) -> bool;
+                    #[link_name = concat!("pq_mldsa", $tag, "_sign_prepared")]
+                    pub fn sign(
+                        sig: *mut u8, ppk: *const u32, psk: *const u32, msg: *const u8, msg_len: u64,
+                        ctx: *const u8, ctx_len: u64, rnd: *const u8,
+                    ) -> bool;
+                    #[link_name = concat!("pq_mldsa", $tag, "_verify_prepared")]
+                    pub fn verify(ppk: *const u32, msg: *const u8, msg_len: u64, ctx: *const u8, ctx_len: u64, sig: *const u8) -> bool;
+                }
+            }
+        };
+    }
+    ffi_prepared!(mldsa44, "44");
+    ffi_prepared!(mldsa65, "65");
+    ffi_prepared!(mldsa87, "87");
+}
+
+#[cfg(cpq_mldsa_prepared)]
+macro_rules! dsa_dispatch {
+    ($param:expr, $f:ident($($arg:expr),*)) => {
+        match $param {
+            MlDsaParam::MlDsa44 => prepared_ffi::mldsa44::$f($($arg),*),
+            MlDsaParam::MlDsa65 => prepared_ffi::mldsa65::$f($($arg),*),
+            MlDsaParam::MlDsa87 => prepared_ffi::mldsa87::$f($($arg),*),
+        }
+    };
+}
+
+#[cfg(cpq_mldsa_prepared)]
+impl MlDsaParam {
+    const fn prepared_pk_words(self) -> usize {
+        [5136, 9232, 16400][self as usize]
+    }
+    const fn prepared_sk_words(self) -> usize {
+        [3080, 4360, 5896][self as usize]
+    }
+
+    /// Expands `pk` once: the public matrix `Â`, `NTT(t1·2^d)` and `tr = H(pk)` are cached, so
+    /// each [`PreparedPublicKey::verify`] skips the hashing and sampling. Use this when the same
+    /// key verifies many signatures.
+    pub fn prepare_public_key(self, pk: &[u8]) -> Result<PreparedPublicKey> {
+        check_len("public key", pk, self.public_key_len())?;
+        let mut words = vec![0u32; self.prepared_pk_words()].into_boxed_slice();
+        // SAFETY: buffer lengths match the parameter set.
+        unsafe { dsa_dispatch!(self, prepare_pk(words.as_mut_ptr(), pk.as_ptr())) };
+        Ok(PreparedPublicKey { param: self, words })
+    }
+
+    /// Expands `sk` once for repeated [`PreparedSecretKey::sign`]. The key is checked for
+    /// consistency first: `t = A·s1 + s2` is recomputed, and its `t0` and `tr` must match the
+    /// encoding (otherwise [`Error::InvalidKey`]). The cached secret is wiped on drop.
+    pub fn prepare_secret_key(self, sk: &[u8]) -> Result<PreparedSecretKey> {
+        check_len("secret key", sk, self.secret_key_len())?;
+        let mut words = vec![0u32; self.prepared_pk_words()].into_boxed_slice();
+        let mut secret = SecretWords(vec![0u32; self.prepared_sk_words()].into_boxed_slice());
+        // SAFETY: buffer lengths match the parameter set.
+        let ok = unsafe { dsa_dispatch!(self, prepare_sk(words.as_mut_ptr(), secret.0.as_mut_ptr(), sk.as_ptr())) };
+        if ok {
+            Ok(PreparedSecretKey { pk: PreparedPublicKey { param: self, words }, secret })
+        } else {
+            Err(Error::InvalidKey)
+        }
+    }
+}
+
+/// An ML-DSA public key with its matrix, `NTT(t1)` and `tr` cached.
+/// An in-memory cache for this build only, not a serialization format.
+#[cfg(cpq_mldsa_prepared)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PreparedPublicKey {
+    param: MlDsaParam,
+    words: Box<[u32]>,
+}
+
+#[cfg(cpq_mldsa_prepared)]
+impl core::fmt::Debug for PreparedPublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "PreparedPublicKey({})", self.param.name())
+    }
+}
+
+#[cfg(cpq_mldsa_prepared)]
+impl PreparedPublicKey {
+    /// The parameter set.
+    pub fn param(&self) -> MlDsaParam {
+        self.param
+    }
+
+    /// FIPS 204 Algorithm 3; same result as [`MlDsaParam::verify`] on the original key.
+    /// Returns `false` for any malformed input.
+    pub fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+        if sig.len() != self.param.signature_len() || ctx.len() > 255 {
+            return false;
+        }
+        // SAFETY: lengths checked above.
+        unsafe {
+            dsa_dispatch!(
+                self.param,
+                verify(self.words.as_ptr(), bytes_ptr(msg), msg.len() as u64, bytes_ptr(ctx), ctx.len() as u64, sig.as_ptr())
+            )
+        }
+    }
+}
+
+/// An ML-DSA secret key with its matrix and the NTT forms of `s1`, `s2`, `t0` cached.
+/// The secret part is wiped on drop. An in-memory cache for this build only.
+#[cfg(cpq_mldsa_prepared)]
+pub struct PreparedSecretKey {
+    pk: PreparedPublicKey,
+    secret: SecretWords<u32>,
+}
+
+#[cfg(cpq_mldsa_prepared)]
+impl core::fmt::Debug for PreparedSecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "PreparedSecretKey({}, [REDACTED])", self.pk.param.name())
+    }
+}
+
+#[cfg(cpq_mldsa_prepared)]
+impl PreparedSecretKey {
+    /// The parameter set.
+    pub fn param(&self) -> MlDsaParam {
+        self.pk.param
+    }
+
+    /// The matching prepared public key (recomputed from the secret key).
+    pub fn public_key(&self) -> &PreparedPublicKey {
+        &self.pk
+    }
+
+    /// FIPS 204 Algorithm 2: pure ML-DSA signature of `msg` under context `ctx` (at most 255
+    /// bytes); byte-identical to [`MlDsaParam::sign`] on the original key.
+    pub fn sign(&self, msg: &[u8], ctx: &[u8], rnd: Randomness<'_>) -> Result<Vec<u8>> {
+        check_ctx(ctx)?;
+        let rnd = MlDsaParam::rnd(rnd)?;
+        let mut sig = vec![0u8; self.pk.param.signature_len()];
+        // SAFETY: lengths checked above.
+        let ok = unsafe {
+            dsa_dispatch!(
+                self.pk.param,
+                sign(
+                    sig.as_mut_ptr(), self.pk.words.as_ptr(), self.secret.0.as_ptr(), bytes_ptr(msg), msg.len() as u64,
+                    bytes_ptr(ctx), ctx.len() as u64, rnd.0.as_ptr()
+                )
+            )
+        };
+        self.pk.param.finish(sig, ok)
+    }
+}
+
+#[cfg(cpq_mldsa_prepared)]
+use crate::SecretWords;
