@@ -31,7 +31,15 @@ CPP
   sed '/^ \* .*__builtin_trap():/d' "$work/narrow.c"
   printf '%s\n' '#endif'
 } > "$work/clever_pq.c"
-tools/clever.sh header "$entry" -o "$work/clever_pq.h"
+tools/clever.sh header "$entry" -o "$work/header.h"
+# The prepared-key caches are opaque byte buffers: declare them uint8_t* in the header, exactly as
+# the generated C defines every array parameter, so the header and clever_pq.c agree in one TU.
+sed -E '/^(bool|void) pq_ml(kem|dsa)[0-9]+_(prepare_|encaps_prepared|decaps_prepared|sign_prepared|verify_prepared)/ s/uint(16|32)_t \*/uint8_t */g' \
+  "$work/header.h" > "$work/clever_pq.h"
+if grep -Eq 'uint(16|32)_t \*' "$work/clever_pq.h"; then
+  echo "tools/dist.sh: header declares a non-byte array pointer; check it matches clever_pq.c" >&2
+  exit 1
+fi
 select_profile 2 false
 tools/clever.sh wasm "$entry" --direct --require-noabort -o "$work/clever_pq.wasm" >/dev/null
 CLEVER_WASM_CFLAGS="-O3 -Wl,-z,stack-size=262144" \

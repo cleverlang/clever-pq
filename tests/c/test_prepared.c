@@ -6,7 +6,8 @@
  *   - tampered ciphertexts take the same implicit-rejection key as plain decaps,
  *   - tampered signatures and contexts are rejected,
  *   - prepare_ek rejects an out-of-range key, prepare_dk a key with a wrong H(ek),
- *     and prepare_sk a key whose t0 or tr does not match.
+ *     and prepare_sk a key whose t0 or tr does not match,
+ *   - the caches work at any byte alignment (odd rounds use buffers at an odd address).
  *
  * Usage: test_prepared [rounds]   (default 200)
  */
@@ -47,15 +48,15 @@ static long checks = 0;
 #define MLKEM_TEST(N, EK, DK, CT, PEK, PDK)                                                     \
   static void test_mlkem##N(int rounds) {                                                      \
     static uint8_t ek[EK], dk[DK], ct[CT], ct2[CT], bad[DK];                                   \
-    static uint16_t pek[PEK], pek2[PEK];                                                       \
-    static uint16_t pdk[PDK];                                                                  \
+    static uint8_t pek_buf[2 * PEK + 1], pek2[2 * PEK], pdk_buf[2 * PDK + 1];                \
     uint8_t d[32], z[32], m[32], ss[32], ss2[32];                                              \
     for (int r = 0; r < rounds; r++) {                                                         \
+      uint8_t *pek = pek_buf + (r & 1), *pdk = pdk_buf + (r & 1);                              \
       fill_rand(d, 32); fill_rand(z, 32); fill_rand(m, 32);                                    \
       pq_mlkem##N##_keygen_internal(ek, dk, d, z);                                             \
       CHECK(pq_mlkem##N##_prepare_ek(pek, ek), "ML-KEM-" #N " prepare_ek valid");              \
       CHECK(pq_mlkem##N##_prepare_dk(pek2, pdk, dk), "ML-KEM-" #N " prepare_dk valid");        \
-      CHECK(memcmp(pek, pek2, sizeof pek) == 0, "ML-KEM-" #N " pek from ek == pek from dk");   \
+      CHECK(memcmp(pek, pek2, 2 * PEK) == 0, "ML-KEM-" #N " pek from ek == pek from dk");      \
       pq_mlkem##N##_encaps_internal(ct, ss, ek, m);                                            \
       pq_mlkem##N##_encaps_prepared_internal(ct2, ss2, pek, m);                                \
       CHECK(memcmp(ct, ct2, CT) == 0 && memcmp(ss, ss2, 32) == 0, "ML-KEM-" #N " encaps");     \
@@ -89,9 +90,10 @@ MLKEM_TEST(1024, 1568, 3168, 1568, 5136, 1040)
 #define MLDSA_TEST(N, PK, SK, SIG, PPK, PSK, T0OFF)                                             \
   static void test_mldsa##N(int rounds) {                                                      \
     static uint8_t pk[PK], sk[SK], sig[SIG], sig2[SIG], bad[SK];                               \
-    static uint32_t ppk[PPK], ppk2[PPK], psk[PSK];                                             \
+    static uint8_t ppk_buf[4 * PPK + 1], ppk2[4 * PPK], psk_buf[4 * PSK + 3];                \
     uint8_t xi[32], rnd[32], msg[200], ctx[40];                                                \
     for (int r = 0; r < rounds; r++) {                                                         \
+      uint8_t *ppk = ppk_buf + (r & 1), *psk = psk_buf + 3 * (r & 1);                          \
       fill_rand(xi, 32);                                                                       \
       size_t mlen = xorshift64() % sizeof msg, clen = xorshift64() % sizeof ctx;               \
       fill_rand(msg, mlen); fill_rand(ctx, clen);                                              \
@@ -99,7 +101,7 @@ MLKEM_TEST(1024, 1568, 3168, 1568, 5136, 1040)
       pq_mldsa##N##_keygen_internal(pk, sk, xi);                                               \
       pq_mldsa##N##_prepare_pk(ppk, pk);                                                       \
       CHECK(pq_mldsa##N##_prepare_sk(ppk2, psk, sk), "ML-DSA-" #N " prepare_sk valid");        \
-      CHECK(memcmp(ppk, ppk2, sizeof ppk) == 0, "ML-DSA-" #N " ppk from pk == ppk from sk");   \
+      CHECK(memcmp(ppk, ppk2, 4 * PPK) == 0, "ML-DSA-" #N " ppk from pk == ppk from sk");      \
       CHECK(pq_mldsa##N##_sign(sig, sk, msg, mlen, ctx, clen, rnd), "ML-DSA-" #N " sign");     \
       CHECK(pq_mldsa##N##_sign_prepared(sig2, ppk, psk, msg, mlen, ctx, clen, rnd),            \
             "ML-DSA-" #N " sign_prepared");                                                    \

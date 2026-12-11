@@ -155,7 +155,7 @@ typedef struct {
   EVP_PKEY *ossl_ek;
   EVP_PKEY *ossl_dk;
   void *rek, *rdk, *tek, *tdk;
-  uint16_t cpek[5136], cpdk[1040];
+  uint8_t cpek[2 * 5136], cpdk[2 * 1040];
 } KemCtx;
 
 typedef struct {
@@ -169,7 +169,7 @@ typedef struct {
   EVP_PKEY *ossl_sk;
   uint8_t sink;
   void *rsk, *rpk, *tsk, *tpk;
-  uint32_t cppk[16400], cpsk[5896];
+  uint8_t cppk[4 * 16400], cpsk[4 * 5896];
 } DsaCtx;
 
 #define BENCH_CALLBACK(name) name##_clever
@@ -458,11 +458,11 @@ static double kem_decaps_cprep(void *v, int iters) {
     if (c->is1024) pq_mlkem1024_decaps_prepared(ss, c->cpek, c->cpdk, c->ct); else pq_mlkem768_decaps_prepared(ss, c->cpek, c->cpdk, c->ct); }
   uint64_t dt = now_ns() - t0; c->ss[0] ^= ss[0]; return (double)dt / iters / 1000.0; }
 static double kem_prep_ek_clever(void *v, int iters) {
-  KemCtx *c = v; static uint16_t t[5136]; uint64_t t0 = now_ns();
+  KemCtx *c = v; static uint8_t t[2 * 5136]; uint64_t t0 = now_ns();
   for (int i = 0; i < iters; i++) { if (!(c->is1024 ? pq_mlkem1024_prepare_ek(t, c->ek) : pq_mlkem768_prepare_ek(t, c->ek))) abort(); }
   uint64_t dt = now_ns() - t0; c->ss[0] ^= (uint8_t)t[0]; return (double)dt / iters / 1000.0; }
 static double kem_prep_dk_clever(void *v, int iters) {
-  KemCtx *c = v; static uint16_t t[5136], u[1040]; uint64_t t0 = now_ns();
+  KemCtx *c = v; static uint8_t t[2 * 5136], u[2 * 1040]; uint64_t t0 = now_ns();
   for (int i = 0; i < iters; i++) { if (!(c->is1024 ? pq_mlkem1024_prepare_dk(t, u, c->dk) : pq_mlkem768_prepare_dk(t, u, c->dk))) abort(); }
   uint64_t dt = now_ns() - t0; c->ss[0] ^= (uint8_t)u[0]; return (double)dt / iters / 1000.0; }
 static double kem_prep_ek_rsc(void *v, int iters) {
@@ -487,11 +487,11 @@ static double dsa_verify_cprep(void *v, int iters) {
   for (int i = 0; i < iters; i++) { int j = i % N_MSGS; if (!CDSA(c->level, verify_prepared)(c->cppk, c->msgs[j], 64, NULL, 0, c->sigs[j])) abort(); }
   return (double)(now_ns() - t0) / iters / 1000.0; }
 static double dsa_prep_pk_clever(void *v, int iters) {
-  DsaCtx *c = v; static uint32_t t[16400]; uint64_t t0 = now_ns();
+  DsaCtx *c = v; static uint8_t t[4 * 16400]; uint64_t t0 = now_ns();
   for (int i = 0; i < iters; i++) CDSA(c->level, prepare_pk)(t, c->pk);
   uint64_t dt = now_ns() - t0; c->sink ^= (uint8_t)t[0]; return (double)dt / iters / 1000.0; }
 static double dsa_prep_sk_clever(void *v, int iters) {
-  DsaCtx *c = v; static uint32_t t[16400], u[5896]; uint64_t t0 = now_ns();
+  DsaCtx *c = v; static uint8_t t[4 * 16400], u[4 * 5896]; uint64_t t0 = now_ns();
   for (int i = 0; i < iters; i++) if (!CDSA(c->level, prepare_sk)(t, u, c->sk)) abort();
   uint64_t dt = now_ns() - t0; c->sink ^= (uint8_t)u[0]; return (double)dt / iters / 1000.0; }
 static double dsa_prep_pk_rsc(void *v, int iters) {
@@ -592,7 +592,7 @@ static void bench_mlkem(int is1024, int iters, int rounds) {
     if (is1024) rsc_mlkem1024_pdk_decaps(c.rdk, c.ct, s3); else rsc_mlkem768_pdk_decaps(c.rdk, c.ct, s3);
     if (memcmp(c.ss, s3, 32)) { fprintf(stderr, "rscrypto prepared decaps mismatch\n"); abort(); }
     if (!(is1024 ? pq_mlkem1024_prepare_ek(c.cpek, c.ek) : pq_mlkem768_prepare_ek(c.cpek, c.ek))) abort();
-    static uint16_t chk[5136];
+    static uint8_t chk[2 * 5136];
     if (!(is1024 ? pq_mlkem1024_prepare_dk(chk, c.cpdk, c.dk) : pq_mlkem768_prepare_dk(chk, c.cpdk, c.dk))) abort();
     if (memcmp(chk, c.cpek, sizeof chk)) { fprintf(stderr, "clever pek mismatch\n"); abort(); }
     if (is1024) pq_mlkem1024_encaps_prepared_internal(c3, s3, c.cpek, c.m); else pq_mlkem768_encaps_prepared_internal(c3, s3, c.cpek, c.m);
@@ -908,7 +908,7 @@ static void bench_mldsa(int level, int iters, int rounds) {
       if (memcmp(sig2, c.sigs[j], sig_len)) { fprintf(stderr, "rscrypto prepared sig mismatch\n"); abort(); }
       if (DSEL(level, ppk_verify)(c.rpk, c.msgs[j], 64, c.sigs[j]) != 1) abort();
     }
-    static uint32_t chk[16400];
+    static uint8_t chk[4 * 16400];
     CDSA(level, prepare_pk)(c.cppk, c.pk);
     if (!CDSA(level, prepare_sk)(chk, c.cpsk, c.sk)) abort();
     if (memcmp(chk, c.cppk, sizeof chk)) { fprintf(stderr, "clever ppk mismatch\n"); abort(); }
