@@ -33,7 +33,9 @@ Each geomean is competitor time ÷ clever-pq time over every operation the compe
 | ML-KEM + ML-DSA | Apple M5 Max | RustCrypto (15 ops) | **5.57×** |
 | ML-KEM | Apple M5 Max | libcrux 0.0.11 (6 ops) | **1.50×** |
 | ML-KEM + ML-DSA | Apple M5 Max | rscrypto 0.14.0, typed keys (15 ops) | **1.49×** |
+| ML-KEM + ML-DSA | AMD EPYC Zen 5 | rscrypto 0.14.0, typed keys (15 ops) | **1.76×** |
 | ML-KEM + ML-DSA, prepared keys | Apple M5 Max | rscrypto 0.14.0, prepared keys (10 ops) | **1.38×** |
+| ML-KEM + ML-DSA, prepared keys | AMD EPYC Zen 5 | rscrypto 0.14.0, prepared keys (10 ops) | **1.58×** |
 | ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | OpenSSL 4.1.1 (15 ops) | **2.79×** |
 | ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | liboqs 0.16.0 (15 ops) | **1.07×** |
 | ML-KEM + ML-DSA | AMD EPYC 9B45 (Zen 5) | RustCrypto (15 ops) | **10.99×** |
@@ -333,11 +335,28 @@ Median latency in µs over 15 paired rounds, signing 64 distinct messages in det
 
 Preparing a key also checks it: FIPS 203 §7.2 and §7.3 for ML-KEM, and for an ML-DSA secret key a recomputation of `t = A·s1 + s2` that must match its `t0` and `tr`.
 
-Apple M5 Max, median latency in µs over 15 paired alternating rounds. Ratios are rscrypto time ÷ clever-pq time, so above `1.00×` means clever-pq is faster. The prepared columns compare like with like: rscrypto prepared ÷ clever-pq prepared.
+Median latency in µs over 15 paired alternating rounds. Ratios are rscrypto time ÷ clever-pq time, so above `1.00×` means clever-pq is faster. The prepared columns compare like with like: rscrypto prepared ÷ clever-pq prepared.
 
 - **rscrypto**: keys parsed from FIPS bytes on every call. rscrypto validates a key on import, which for an ML-DSA secret key recomputes the public key, so this column overstates its per-call cost.
 - **rscrypto typed**: typed keys parsed once outside the timed loop. This is rscrypto's normal usage.
-- **prepared**: each library's prepared keys, built once outside the timed loop.
+- **prepared**: each library's prepared keys, built once outside the timed loop. rscrypto's prepare times include allocating its key object; clever-pq writes into caller-owned buffers.
+
+**Summary.**
+
+| | Apple M5 Max | AMD EPYC 9B45 (Zen 5) |
+|---|---:|---:|
+| clever-pq vs rscrypto typed (15 ops, geomean) | **1.49×** (1.22–1.96×) | **1.76×** (1.35–2.59×) |
+| clever-pq prepared vs rscrypto prepared (10 ops, geomean) | **1.38×** (1.17–1.79×) | **1.58×** (1.21–1.84×) |
+| clever-pq vs OpenSSL, plain / prepared where available | 3.71× / 6.14× | 2.81× / 4.47× |
+| rscrypto vs OpenSSL, typed / best mode | 2.48× / 4.00× | 1.60× / 2.50× |
+
+- **clever-pq is faster in every row on both machines.** That covers both plain modes, prepared vs prepared, key preparation, and SLH-DSA.
+- **Prepared output is byte-identical to plain output.** The harness checks this before timing on both machines. `tests/c/test_prepared.c` checks it on random keys (also run on Zen 5 with AVX-512). The Wasm gate checks it on the NIST ACVP vectors.
+- **A key used only once should skip preparation.** For a fresh exchange, plain clever-pq is the fastest path.
+
+### Apple M5 Max
+
+Apple Clang 21, `-O3 -mcpu=native`, unpinned.
 
 | Operation (µs) | clever-pq | rscrypto | rscrypto typed | **clever-pq prepared** | rscrypto prepared |
 |---|---:|---:|---:|---:|---:|
@@ -357,11 +376,7 @@ Apple M5 Max, median latency in µs over 15 paired alternating rounds. Ratios ar
 | ML-DSA-87 Sign | **72.86** | 127.55 (**1.75×**) | 88.69 (**1.22×**) | **47.12** | 55.43 (**1.18×**) |
 | ML-DSA-87 Verify | **29.02** | 37.55 (**1.29×**) | 37.54 (**1.29×**) | **7.76** | 9.09 (**1.17×**) |
 
-- **clever-pq is faster in every column.** Plain clever-pq beats both of rscrypto's plain modes on all 15 operations. Prepared clever-pq beats prepared rscrypto on all 10 operations that have a prepared form, by 1.17–1.79× (geomean 1.38×).
-- **Prepared output is byte-identical to plain output.** The harness checks this before timing, `tests/c/test_prepared.c` checks it on random keys, and the Wasm gate checks it on the NIST ACVP vectors.
-- **Against OpenSSL** (from the same run), the geomean over the 15 operations is 3.71× for plain clever-pq and 6.14× using prepared keys wherever they apply. For rscrypto it is 2.48× typed and 4.00× best-of-modes.
-
-Preparing a key is a one-time cost, and clever-pq's is also the faster one. The rscrypto times include allocating its key object. clever-pq writes into caller-owned buffers.
+Preparing a key, once per key:
 
 | Prepare step (µs, once per key) | clever-pq | rscrypto |
 |---|---:|---:|
@@ -376,25 +391,80 @@ Preparing a key is a one-time cost, and clever-pq's is also the faster one. The 
 | ML-DSA-87 public key | **23.34** | 27.34 (**1.17×**) |
 | ML-DSA-87 secret key | **33.75** | 72.57 (**2.15×**) |
 
-A key used only once should skip preparation. For a fresh ephemeral exchange (keygen, receiver checks `ek`, encaps, decaps), plain clever-pq is the fastest path:
+A fresh ephemeral exchange (keygen, receiver checks `ek`, encaps, decaps):
 
 | Fresh key exchange (µs) | clever-pq | rscrypto | rscrypto prepared |
 |---|---:|---:|---:|
 | ML-KEM-768 | **16.35** | 29.92 (**1.83×**) | 24.64 (**1.51×**) |
 | ML-KEM-1024 | **25.55** | 45.20 (**1.77×**) | 35.63 (**1.39×**) |
 
-SLH-DSA, from a separate 9-round run (rscrypto's SLH-DSA signer has no fault self-checks; clever-pq's rows are its shipped, fault-hardened signer):
+SLH-DSA, 9 rounds (rscrypto's SLH-DSA signer has no fault self-checks; clever-pq's rows are its shipped, fault-hardened signer):
 
 | SLH-DSA (Apple M5 Max) | clever-pq | rscrypto |
 |---|---:|---:|
 | SHA2-128s KeyGen | **3.88 ms** | 7.69 ms (**1.98×**) |
 | SHA2-128s Sign | **57.37 ms** | 60.69 ms (**1.06×**) |
 | SHA2-128s Verify | **32.8 µs** | 60.7 µs (**1.85×**) |
-| SHA2-128f KeyGen | **62 µs** | 124 µs (**2.00×**) |
-| SHA2-128f Sign | 3.056 ms | 3.066 ms (tie) |
+| SHA2-128f KeyGen | **62.0 µs** | 123.8 µs (**2.00×**) |
+| SHA2-128f Sign | 3.06 ms | 3.07 ms (tie) |
 | SHA2-128f Verify | **92.9 µs** | 177.2 µs (**1.91×**) |
 
-These are M5 numbers only; rscrypto was not measured on Zen 5. Harness and build: [`bench/rscrypto/`](bench/rscrypto/).
+### AMD EPYC 9B45 (Zen 5)
+
+Clang 23, `-O3 -march=native` (AVX-512), pinned to one core with `taskset`. OpenSSL 4.1.1 is the distribution package and liboqs 0.16.0 was built from source; rscrypto and the other Rust libraries use `-C target-cpu=native`.
+
+| Operation (µs) | clever-pq | rscrypto | rscrypto typed | **clever-pq prepared** | rscrypto prepared |
+|---|---:|---:|---:|---:|---:|
+| ML-KEM-768 KeyGen | **5.97** | 13.25 (**2.22×**) | — | — | — |
+| ML-KEM-768 Encaps | **6.54** | 8.90 (**1.36×**) | 8.82 (**1.35×**) | **2.21** | 3.33 (**1.51×**) |
+| ML-KEM-768 Decaps | **7.15** | 12.45 (**1.74×**) | 10.31 (**1.44×**) | **4.86** | 6.47 (**1.33×**) |
+| ML-KEM-1024 KeyGen | **7.78** | 20.14 (**2.59×**) | — | — | — |
+| ML-KEM-1024 Encaps | **8.63** | 12.20 (**1.41×**) | 12.10 (**1.40×**) | **2.86** | 4.23 (**1.48×**) |
+| ML-KEM-1024 Decaps | **9.54** | 16.32 (**1.71×**) | 13.37 (**1.40×**) | **6.57** | 7.97 (**1.21×**) |
+| ML-DSA-44 KeyGen | **10.77** | 26.19 (**2.43×**) | — | — | — |
+| ML-DSA-44 Sign | **39.16** | 85.80 (**2.19×**) | 69.81 (**1.78×**) | **32.55** | 59.92 (**1.84×**) |
+| ML-DSA-44 Verify | **12.32** | 19.19 (**1.56×**) | 19.23 (**1.56×**) | **5.12** | 9.10 (**1.78×**) |
+| ML-DSA-65 KeyGen | **19.95** | 41.66 (**2.09×**) | — | — | — |
+| ML-DSA-65 Sign | **62.52** | 132.39 (**2.12×**) | 103.72 (**1.66×**) | **51.54** | 82.71 (**1.60×**) |
+| ML-DSA-65 Verify | **19.25** | 30.27 (**1.57×**) | 30.22 (**1.57×**) | **6.19** | 10.77 (**1.74×**) |
+| ML-DSA-87 KeyGen | **28.40** | 62.57 (**2.20×**) | — | — | — |
+| ML-DSA-87 Sign | **66.63** | 155.14 (**2.33×**) | 109.05 (**1.64×**) | **45.89** | 76.59 (**1.67×**) |
+| ML-DSA-87 Verify | **29.22** | 46.95 (**1.61×**) | 46.67 (**1.60×**) | **8.13** | 14.05 (**1.73×**) |
+
+Preparing a key, once per key:
+
+| Prepare step (µs, once per key) | clever-pq | rscrypto |
+|---|---:|---:|
+| ML-KEM-768 encapsulation key | **4.32** | 5.48 (**1.27×**) |
+| ML-KEM-768 decapsulation key | **6.52** | 6.73 (**1.03×**) |
+| ML-KEM-1024 encapsulation key | **5.71** | 7.94 (**1.39×**) |
+| ML-KEM-1024 decapsulation key | **8.64** | 9.39 (**1.09×**) |
+| ML-DSA-44 public key | **7.49** | 9.93 (**1.33×**) |
+| ML-DSA-44 secret key | **11.32** | 28.99 (**2.56×**) |
+| ML-DSA-65 public key | **13.68** | 17.85 (**1.30×**) |
+| ML-DSA-65 secret key | **19.19** | 48.97 (**2.55×**) |
+| ML-DSA-87 public key | **23.08** | 29.19 (**1.26×**) |
+| ML-DSA-87 secret key | **30.50** | 79.72 (**2.61×**) |
+
+A fresh ephemeral exchange (keygen, receiver checks `ek`, encaps, decaps):
+
+| Fresh key exchange (µs) | clever-pq | rscrypto | rscrypto prepared |
+|---|---:|---:|---:|
+| ML-KEM-768 | **19.85** | 36.00 (**1.81×**) | 30.02 (**1.51×**) |
+| ML-KEM-1024 | **26.31** | 54.06 (**2.05×**) | 42.17 (**1.60×**) |
+
+SLH-DSA, 9 rounds (rscrypto's SLH-DSA signer has no fault self-checks; clever-pq's rows are its shipped, fault-hardened signer):
+
+| SLH-DSA (Zen 5) | clever-pq | rscrypto |
+|---|---:|---:|
+| SHA2-128s KeyGen | **2.01 ms** | 15.05 ms (**7.47×**) |
+| SHA2-128s Sign | **28.99 ms** | 114.30 ms (**3.94×**) |
+| SHA2-128s Verify | **27.1 µs** | 116.6 µs (**4.30×**) |
+| SHA2-128f KeyGen | **35.6 µs** | 235.2 µs (**6.61×**) |
+| SHA2-128f Sign | **1.73 ms** | 5.83 ms (**3.37×**) |
+| SHA2-128f Verify | **75.7 µs** | 342.8 µs (**4.53×**) |
+
+Harness and build: [`bench/rscrypto/`](bench/rscrypto/).
 
 ## WebAssembly
 
@@ -461,8 +531,8 @@ Node.js v24.14.1 (`--no-maglev`), Apple M5 Max. For ML-KEM and ML-DSA the **LLVM
 | SLH-DSA, 12 sets vs fastslhdsa | [log](bench/results/slhdsa-m5-w4-5r.txt) | [log](bench/results/slhdsa-zen5-w6-5r.txt) | [log](bench/results/slhdsa-wasm-w4-5r.txt) |
 | SLH-DSA multi-thread Signer | [log](bench/results/slhdsa-m5-parallel-w4.txt) | — | — |
 | ML-KEM and ML-DSA | [log](bench/results/native-m5-15r.txt) | [log](bench/results/native-zen5-15r.txt) | [log](bench/results/wasm-r3-11r.txt) |
-| ML-KEM and ML-DSA vs rscrypto, prepared keys | [log](bench/results/rscrypto-prepared-m5-15r.txt) | — | — |
-| SLH-DSA vs rscrypto | [log](bench/results/rscrypto-slhdsa-m5-9r.txt) | — | — |
+| ML-KEM and ML-DSA vs rscrypto, prepared keys | [log](bench/results/rscrypto-prepared-m5-15r.txt) | [log](bench/results/rscrypto-prepared-zen5-15r.txt) | — |
+| SLH-DSA vs rscrypto | [log](bench/results/rscrypto-slhdsa-m5-9r.txt) | [log](bench/results/rscrypto-slhdsa-zen5-9r.txt) | — |
 
 Regenerate the charts and print every table on this page with `python3 tools/gen_charts.py --md`.
 
