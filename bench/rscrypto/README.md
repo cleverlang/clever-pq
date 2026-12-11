@@ -1,4 +1,4 @@
-# rscrypto 0.14.0 comparison (Apple M5 Max)
+# rscrypto 0.14.0 comparison (Apple M5 Max and AMD EPYC Zen 5)
 
 Same paired method as `bench/c/bench_pq.c` (15 alternating rounds, medians), with rscrypto and
 clever-pq's prepared-key API added. Before timing, every rscrypto output and every clever-pq
@@ -29,6 +29,7 @@ Columns:
   allocating its key object; clever-pq fills caller-owned buffers).
 - `Exchange` rows: one full ephemeral ML-KEM exchange (keygen, receiver validates ek, encaps, decaps).
 
-Results: `bench/results/rscrypto-prepared-m5-15r.txt` (ML-KEM / ML-DSA) and
-`bench/results/rscrypto-slhdsa-m5-9r.txt` (SLH-DSA, `bench_slh_rscrypto.c`). rscrypto's SLH-DSA
+Results: `bench/results/rscrypto-prepared-{m5,zen5}-15r.txt` (ML-KEM / ML-DSA) and
+`bench/results/rscrypto-slhdsa-{m5,zen5}-9r.txt` (SLH-DSA, `bench_slh_rscrypto.c`). On Zen 5, build with
+`-march=native` and run under `taskset -c 2`. rscrypto's SLH-DSA
 signer has no fault self-checks; clever-pq's rows are its shipped hardened signer.

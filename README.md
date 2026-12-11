@@ -11,7 +11,7 @@ Interactive charts (all 12 SLH-DSA sets, Wasm, linear/log views): **[cleverlang.
 
 ML-KEM 3.52× / 4.46× and ML-DSA 3.90× / 2.05× OpenSSL (M5 Max / Zen 5), ahead of every other library in all four cards.
 
-**Prepared keys (new in 0.2.0).** A key used many times can be expanded once (`prepare_*`), so later operations skip the matrix sampling and hashing. Prepared ML-KEM encaps is 2.7–3.0× faster than plain, and prepared ML-DSA verify is 2.6–3.7× faster. clever-pq is faster than [rscrypto](https://github.com/loadingalias/rscrypto) in both modes on M5 Max: plain clever-pq vs typed rscrypto on all 15 operations (geomean 1.49×), and prepared vs prepared on all 10 (1.17–1.79×, geomean 1.38×). [Details](BENCHMARKS.md#ml-kem-and-ml-dsa-vs-rscrypto-with-prepared-keys).
+**Prepared keys (new in 0.2.0).** A key used many times can be expanded once (`prepare_*`), so later operations skip the matrix sampling and hashing. Prepared ML-KEM encaps is 2.7–3.0× faster than plain, and prepared ML-DSA verify is 2.4–3.7× faster. clever-pq is faster than [rscrypto](https://github.com/loadingalias/rscrypto) in both modes on M5 Max and Zen 5: plain clever-pq vs typed rscrypto on all 15 operations (geomean 1.49× / 1.76×), and prepared vs prepared on all 10 (geomean 1.38× / 1.58×). [Details](BENCHMARKS.md#ml-kem-and-ml-dsa-vs-rscrypto-with-prepared-keys).
 
 <img alt="SLH-DSA-SHA2-128s on AMD EPYC Zen 5: speed vs OpenSSL, library to library" src="docs/charts/slhdsa-zen5.png" width="920">
 

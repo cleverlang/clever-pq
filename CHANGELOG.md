@@ -32,7 +32,7 @@
 - **Speed (Apple M5 Max, 15 paired rounds):**
   - Prepared ML-KEM-768 encaps takes 1.98 µs (plain: 5.32 µs).
   - Prepared ML-DSA-65 verify takes 5.64 µs (plain: 17.66 µs).
-  - Against rscrypto 0.14.0's prepared keys, clever-pq's are faster on all 10 operations (1.17–1.79×), and preparing a key is faster too.
+  - Against rscrypto 0.14.0's prepared keys, clever-pq's are faster on all 10 operations: geomean 1.38× on M5 Max and 1.58× on Zen 5. Preparing a key is faster too.
 - **rscrypto 0.14.0 in the benchmarks:** ML-KEM, ML-DSA and SLH-DSA, with byte-for-byte checks before timing. The harness and build script are in `bench/rscrypto/`, and the results are in `BENCHMARKS.md`.
 - **Tests:**
   - `tests/c/test_prepared.c` checks prepared against plain on random keys, plus tampering and invalid-key cases. It is in the gate, natively and under ASan/UBSan.
@@ -42,9 +42,8 @@
 
 - **Bindings:** only C/C++, both Wasm modules and Rust expose prepared keys so far. The Python, Node, Go, Zig, Swift, Ruby, Java and .NET bindings have the plain API only.
 - **Platforms:**
-  - All rscrypto numbers are from Apple M5 Max; rscrypto was not measured on x86.
-  - The prepared code was executed on arm64 (native, ASan/UBSan and `CLEVER_NO_HW`), in both Wasm modules, and on x86-64 Linux and Windows through the Rust binding in CI.
-  - The AVX-512 build (`PQ_WIDE_SIMD`) of the prepared functions is proven trap-free but has not been executed yet.
+  - rscrypto was measured on Apple M5 Max and AMD EPYC 9B45 (Zen 5).
+  - The prepared code was executed on arm64 (native, ASan/UBSan and `CLEVER_NO_HW`), on Zen 5 with AVX-512 (`test_prepared` and ACVP), in both Wasm modules, and on x86-64 Linux and Windows through the Rust binding in CI.
 
 ### Changed
 
