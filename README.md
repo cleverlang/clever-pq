@@ -1,3 +1,6 @@
+> **Moved:** This repository has moved to [`cleverlang/clever-libs/crypto/pq`](https://github.com/cleverlang/clever-libs/tree/main/crypto/pq) with full git history preserved.
+> Development, issues, and multi-platform FFI packages now live there.
+
 # clever-pq
 
 Fast, formally verified **ML-KEM**, **ML-DSA** and **SLH-DSA** (FIPS 203 / 204 / 205) written in Clever, shipped as one zero-dependency C file plus prebuilt WebAssembly for 11 languages.
